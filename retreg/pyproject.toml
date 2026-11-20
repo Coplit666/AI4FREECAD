@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retreg"
+version = "0.1.0"
+description = "回资登记助手：骨架生成 / 候选提示 / 原件指纹 / 装载器同规则预检"
+requires-python = ">=3.10"
+dependencies = ["pyyaml>=6"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+retreg = "retreg.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["retreg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
