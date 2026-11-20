@@ -1,0 +1,189 @@
+export type CadModuleCategory = 'layer' | 'geometry' | 'feature' | 'annotation';
+
+export type CadModuleId =
+  | 'CREATE_LAYER'
+  | 'DRAW_BASE_PLATE'
+  | 'ARRAY_MOUNTING_HOLES'
+  | 'CUT_CENTER_BORE'
+  | 'CUT_KEYWAY_SLOT'
+  | 'ADD_CORNER_FILLET'
+  | 'ADD_CENTERLINES'
+  | 'ADD_LINEAR_DIMENSION';
+
+export interface ParameterOption {
+  label: string;
+  value: string;
+}
+
+export interface ParameterSchema {
+  key: string;
+  label: string;
+  type: 'number' | 'string' | 'select';
+  unit?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: ParameterOption[];
+  defaultValue: string | number;
+  description: string;
+}
+
+export interface CadModuleDefinition {
+  id: CadModuleId;
+  name: string;
+  category: CadModuleCategory;
+  summary: string;
+  deterministicGuarantee: string;
+  targetLayerDefault: string;
+  parameters: ParameterSchema[];
+}
+
+export type RuleSeverity = 'block' | 'warn';
+
+export interface DeterministicRule {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  enabled: boolean;
+  severity: RuleSeverity;
+  thresholdLabel?: string;
+  thresholdValue?: number;
+  thresholdUnit?: string;
+  thresholdMin?: number;
+  thresholdMax?: number;
+  thresholdStep?: number;
+  stringPrefix?: string;
+}
+
+export type StepExecutionStatus = 'pending' | 'validated' | 'blocked' | 'executed';
+
+export interface PlanStep {
+  stepId: string;
+  moduleId: CadModuleId;
+  rationale: string;
+  enabled: boolean;
+  params: Record<string, string | number>;
+  status: StepExecutionStatus;
+}
+
+export interface RuleCheckResult {
+  stepId: string;
+  ruleId: string;
+  ruleName: string;
+  severity: 'pass' | 'warn' | 'block';
+  message: string;
+  field?: string;
+  suggestedValue?: string | number;
+}
+
+export interface CadLayer {
+  name: string;
+  color: string;
+  lineType: 'CONTINUOUS' | 'CENTER' | 'DASHED';
+  visible: boolean;
+}
+
+export interface CadPlateEntity {
+  id: string;
+  kind: 'plate';
+  layer: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cornerRadius: number;
+  sourceStepId: string;
+}
+
+export interface CadCircleEntity {
+  id: string;
+  kind: 'circle';
+  layer: string;
+  cx: number;
+  cy: number;
+  diameter: number;
+  role: 'mounting_hole' | 'center_bore';
+  sourceStepId: string;
+}
+
+export interface CadSlotEntity {
+  id: string;
+  kind: 'slot';
+  layer: string;
+  cx: number;
+  cy: number;
+  length: number;
+  width: number;
+  orientation: 'horizontal' | 'vertical';
+  sourceStepId: string;
+}
+
+export interface CadCenterlineEntity {
+  id: string;
+  kind: 'centerline';
+  layer: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  sourceStepId: string;
+}
+
+export interface CadDimensionEntity {
+  id: string;
+  kind: 'dimension';
+  layer: string;
+  axis: 'horizontal' | 'vertical';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  offset: number;
+  label: string;
+  sourceStepId: string;
+}
+
+export type CadEntity =
+  | CadPlateEntity
+  | CadCircleEntity
+  | CadSlotEntity
+  | CadCenterlineEntity
+  | CadDimensionEntity;
+
+export interface CadCommandEntry {
+  id: string;
+  stepId: string;
+  moduleId: CadModuleId;
+  lispCommand: string;
+  summary: string;
+  executedAt: string;
+}
+
+export interface CadDocumentState {
+  layers: CadLayer[];
+  entities: CadEntity[];
+  commandLog: CadCommandEntry[];
+  executedStepIds: string[];
+}
+
+export interface ExecutionAuditRecord {
+  id: string;
+  timestamp: string;
+  mode: 'single' | 'batch';
+  executedModules: string[];
+  ruleBlocks: number;
+  ruleWarnings: number;
+  entityCountAfter: number;
+  status: 'committed' | 'rejected';
+  summary: string;
+  snapshotBefore: CadDocumentState;
+}
+
+export interface CadPreset {
+  id: string;
+  title: string;
+  domain: string;
+  prompt: string;
+  steps: Omit<PlanStep, 'stepId' | 'status'>[];
+}

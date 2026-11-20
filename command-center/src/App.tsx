@@ -1,0 +1,661 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Play,
+  RotateCcw,
+  ShieldCheck,
+  SkipForward,
+  Trash2,
+} from 'lucide-react';
+import { AuditExportView } from './components/AuditExportView';
+import { CadViewport } from './components/CadViewport';
+import { ModuleCatalogView } from './components/ModuleCatalogView';
+import { PlanBuilderPanel } from './components/PlanBuilderPanel';
+import { RulesEngineView } from './components/RulesEngineView';
+import { TopBar, WorkspaceTab } from './components/TopBar';
+import {
+  CAD_PRESETS,
+  INITIAL_CAD_MODULES,
+  INITIAL_DETERMINISTIC_RULES,
+} from './core/cadCatalog';
+import {
+  CadDocumentState,
+  CadModuleDefinition,
+  CadModuleId,
+  CadPreset,
+  DeterministicRule,
+  ExecutionAuditRecord,
+  PlanStep,
+  RuleSeverity,
+} from './core/cadTypes';
+import {
+  cloneDocumentState,
+  createInitialDocumentState,
+  createPlanStepFromModule,
+  executeFullPlan,
+  executePlanStep,
+  validatePlanDeterministically,
+} from './core/deterministicEngine';
+
+function buildStepsFromPreset(preset: CadPreset): PlanStep[] {
+  return preset.steps.map((s, idx) => ({
+    ...s,
+    stepId: `step_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+    status: 'pending',
+  }));
+}
+
+function createBootState() {
+  const initialPreset = CAD_PRESETS[0];
+  const initialSteps: PlanStep[] = initialPreset.steps.map((s, idx) => ({
+    ...s,
+    stepId: `boot_step_${idx + 1}`,
+    status: 'pending',
+  }));
+  const emptyDoc = createInitialDocumentState();
+  const bootRun = executeFullPlan(
+    emptyDoc,
+    initialSteps,
+    INITIAL_DETERMINISTIC_RULES,
+    new Date().toISOString()
+  );
+  const initialAudit: ExecutionAuditRecord = {
+    id: 'audit_boot_1',
+    timestamp: new Date().toISOString(),
+    mode: 'batch',
+    executedModules: initialSteps.map((s) => s.moduleId),
+    ruleBlocks: 0,
+    ruleWarnings: 0,
+    entityCountAfter: bootRun.nextDoc.entities.length,
+    status: 'committed',
+    summary: `初始化基准方案「${initialPreset.title}」(${bootRun.executedStepIds.length} 步)`,
+    snapshotBefore: emptyDoc,
+  };
+  return {
+    prompt: initialPreset.prompt,
+    steps: initialSteps,
+    doc: bootRun.nextDoc,
+    auditLog: [initialAudit],
+  };
+}
+
+export default function App() {
+  const boot = useMemo(() => createBootState(), []);
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('console');
+  const [catalog, setCatalog] = useState<CadModuleDefinition[]>(INITIAL_CAD_MODULES);
+  const [rules, setRules] = useState<DeterministicRule[]>(INITIAL_DETERMINISTIC_RULES);
+
+  const [prompt, setPrompt] = useState<string>(boot.prompt);
+  const [intentSummary, setIntentSummary] = useState<string | null>(
+    '已加载基准方案：伺服电机安装法兰板（全链路受确定性规则门禁保护）'
+  );
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  const [steps, setSteps] = useState<PlanStep[]>(boot.steps);
+  const [doc, setDoc] = useState<CadDocumentState>(boot.doc);
+  const [auditLog, setAuditLog] = useState<ExecutionAuditRecord[]>(boot.auditLog);
+  const [executionBanner, setExecutionBanner] = useState<{
+    tone: 'neutral' | 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Real-time deterministic validation against current rules & document state
+  const validation = useMemo(
+    () => validatePlanDeterministically(steps, rules, createInitialDocumentState()),
+    [steps, rules]
+  );
+
+  const handleLoadPreset = (preset: CadPreset) => {
+    setPrompt(preset.prompt);
+    setAiError(null);
+    setIntentSummary(`已载入工程预设「${preset.title}」— 可直接修改模块参数或执行校验。`);
+    const nextSteps = buildStepsFromPreset(preset);
+    setSteps(nextSteps);
+    setDoc(createInitialDocumentState());
+    setExecutionBanner({
+      tone: 'neutral',
+      text: `已载入 ${nextSteps.length} 个模块化步骤，画布已清空等待确定性执行。`,
+    });
+  };
+
+  const handleGeneratePlan = async () => {
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+    setIsGenerating(true);
+    setAiError(null);
+    setExecutionBanner(null);
+
+    try {
+      const plateEntity = doc.entities.find((e) => e.kind === 'plate');
+      const res = await fetch('/api/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: trimmed,
+          moduleCatalog: catalog,
+          currentDocSummary: {
+            hasPlate: Boolean(plateEntity),
+            width: plateEntity && plateEntity.kind === 'plate' ? plateEntity.width : undefined,
+            height: plateEntity && plateEntity.kind === 'plate' ? plateEntity.height : undefined,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAiError(data?.error || 'AI 规划服务响应异常，请检查输入或稍后重试。');
+        return;
+      }
+
+      const nextSteps: PlanStep[] = (data.steps || []).map(
+        (
+          s: { moduleId: CadModuleId; rationale: string; params: Record<string, string | number> },
+          idx: number
+        ) => ({
+          stepId: `ai_step_${Date.now()}_${idx}`,
+          moduleId: s.moduleId,
+          rationale: s.rationale,
+          enabled: true,
+          params: s.params,
+          status: 'pending',
+        })
+      );
+
+      setIntentSummary(data.intentSummary || '已完成意图拆解与工具匹配。');
+      setSteps(nextSteps);
+      setDoc(createInitialDocumentState());
+      setExecutionBanner({
+        tone: 'neutral',
+        text: `AI 已匹配 ${nextSteps.length} 个确定性操作模块，请核查参数并点击执行。`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '网络请求失败';
+      setAiError(`无法连接到规划服务：${msg}`);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleUpdateParam = (stepId: string, key: string, value: string | number) => {
+    setSteps((prev) =>
+      prev.map((s) =>
+        s.stepId === stepId ? { ...s, params: { ...s.params, [key]: value } } : s
+      )
+    );
+    // Reset executed state if user modifies an already-executed plan so deterministic re-run stays consistent
+    if (doc.executedStepIds.includes(stepId)) {
+      setDoc(createInitialDocumentState());
+      setExecutionBanner({
+        tone: 'neutral',
+        text: '检测到参数变更，已重置图纸状态。请重新点击「全量确定性执行」刷新几何结果。',
+      });
+    }
+  };
+
+  const handleToggleStepEnabled = (stepId: string) => {
+    setSteps((prev) =>
+      prev.map((s) => (s.stepId === stepId ? { ...s, enabled: !s.enabled } : s))
+    );
+    if (doc.executedStepIds.includes(stepId)) {
+      setDoc(createInitialDocumentState());
+    }
+  };
+
+  const handleMoveStep = (stepId: string, direction: 'up' | 'down') => {
+    setSteps((prev) => {
+      const idx = prev.findIndex((s) => s.stepId === stepId);
+      if (idx < 0) return prev;
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(targetIdx, 0, item);
+      return copy;
+    });
+    setDoc(createInitialDocumentState());
+  };
+
+  const handleRemoveStep = (stepId: string) => {
+    setSteps((prev) => prev.filter((s) => s.stepId !== stepId));
+    if (doc.executedStepIds.includes(stepId)) {
+      setDoc(createInitialDocumentState());
+    }
+  };
+
+  const handleAddModule = (moduleId: CadModuleId) => {
+    const newStep = createPlanStepFromModule(
+      moduleId,
+      `manual_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      undefined,
+      undefined,
+      catalog
+    );
+    setSteps((prev) => [...prev, newStep]);
+    setExecutionBanner({
+      tone: 'neutral',
+      text: `已追加模块 ${moduleId} 至执行计划末尾。`,
+    });
+  };
+
+  const handleExecuteAll = () => {
+    const now = new Date().toISOString();
+    const baseDoc = createInitialDocumentState();
+    const snapshotBefore = cloneDocumentState(doc);
+    const result = executeFullPlan(baseDoc, steps, rules, now);
+
+    if (result.blockedStepId) {
+      const blockedStep = steps.find((s) => s.stepId === result.blockedStepId);
+      const record: ExecutionAuditRecord = {
+        id: `audit_${Date.now()}`,
+        timestamp: now,
+        mode: 'batch',
+        executedModules: [],
+        ruleBlocks: validation.totalBlocks,
+        ruleWarnings: validation.totalWarnings,
+        entityCountAfter: doc.entities.length,
+        status: 'rejected',
+        summary: `在步骤 ${blockedStep?.moduleId || ''} 触发确定性规则拦截，已中止提交`,
+        snapshotBefore,
+      };
+      setAuditLog((prev) => [record, ...prev]);
+      setExecutionBanner({
+        tone: 'error',
+        text: `确定性门禁拦截：步骤 ${blockedStep?.moduleId} 未通过规则校验，请修正红色标记参数后再执行。`,
+      });
+      return;
+    }
+
+    setDoc(result.nextDoc);
+    const record: ExecutionAuditRecord = {
+      id: `audit_${Date.now()}`,
+      timestamp: now,
+      mode: 'batch',
+      executedModules: steps.filter((s) => s.enabled).map((s) => s.moduleId),
+      ruleBlocks: 0,
+      ruleWarnings: validation.totalWarnings,
+      entityCountAfter: result.nextDoc.entities.length,
+      status: 'committed',
+      summary: `全量确定性执行 ${result.executedStepIds.length} 步，生成 ${result.nextDoc.entities.length} 个几何实体`,
+      snapshotBefore,
+    };
+    setAuditLog((prev) => [record, ...prev]);
+    setExecutionBanner({
+      tone: 'success',
+      text: `全量执行成功：已确定性提交 ${result.executedStepIds.length} 个模块，共生成 ${result.nextDoc.entities.length} 个 CAD 实体。`,
+    });
+  };
+
+  const handleExecuteNextStep = () => {
+    const nextStep = steps.find(
+      (s) => s.enabled && !doc.executedStepIds.includes(s.stepId)
+    );
+    if (!nextStep) {
+      setExecutionBanner({
+        tone: 'neutral',
+        text: '所有已启用的计划步骤均已完成执行。',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const snapshotBefore = cloneDocumentState(doc);
+    const res = executePlanStep(doc, nextStep, rules, now);
+
+    if (!res.executed) {
+      const blockMsg = res.checks.find((c) => c.severity === 'block')?.message || '参数未通过校验';
+      setAuditLog((prev) => [
+        {
+          id: `audit_${Date.now()}`,
+          timestamp: now,
+          mode: 'single',
+          executedModules: [],
+          ruleBlocks: 1,
+          ruleWarnings: 0,
+          entityCountAfter: doc.entities.length,
+          status: 'rejected',
+          summary: `单步执行 ${nextStep.moduleId} 被规则拦截：${blockMsg}`,
+          snapshotBefore,
+        },
+        ...prev,
+      ]);
+      setExecutionBanner({
+        tone: 'error',
+        text: `单步拦截 (${nextStep.moduleId})：${blockMsg}`,
+      });
+      return;
+    }
+
+    setDoc(res.nextDoc);
+    setAuditLog((prev) => [
+      {
+        id: `audit_${Date.now()}`,
+        timestamp: now,
+        mode: 'single',
+        executedModules: [nextStep.moduleId],
+        ruleBlocks: 0,
+        ruleWarnings: res.checks.filter((c) => c.severity === 'warn').length,
+        entityCountAfter: res.nextDoc.entities.length,
+        status: 'committed',
+        summary: `单步执行 ${nextStep.moduleId} 成功`,
+        snapshotBefore,
+      },
+      ...prev,
+    ]);
+    setExecutionBanner({
+      tone: 'success',
+      text: `已单步执行 ${nextStep.moduleId}，当前图纸累计 ${res.nextDoc.entities.length} 个实体。`,
+    });
+  };
+
+  const handleResetCanvas = () => {
+    setDoc(createInitialDocumentState());
+    setExecutionBanner({
+      tone: 'neutral',
+      text: '已清空 CAD 视口实体与指令日志（保留当前执行计划）。',
+    });
+  };
+
+  const handleToggleLayer = (layerName: string) => {
+    setDoc((prev) => ({
+      ...prev,
+      layers: prev.layers.map((l) =>
+        l.name === layerName ? { ...l, visible: !l.visible } : l
+      ),
+    }));
+  };
+
+  const handleUpdateCatalogDefault = (
+    moduleId: CadModuleId,
+    paramKey: string,
+    value: string | number
+  ) => {
+    setCatalog((prev) =>
+      prev.map((m) =>
+        m.id === moduleId
+          ? {
+              ...m,
+              parameters: m.parameters.map((p) =>
+                p.key === paramKey ? { ...p, defaultValue: value } : p
+              ),
+            }
+          : m
+      )
+    );
+  };
+
+  const handleRollbackToRecord = (recordId: string) => {
+    const target = auditLog.find((r) => r.id === recordId);
+    if (!target) return;
+    setDoc(cloneDocumentState(target.snapshotBefore));
+    setActiveTab('console');
+    setExecutionBanner({
+      tone: 'neutral',
+      text: `已回滚图纸状态至审计节点（${target.timestamp.slice(11, 19)} 执行前快照）。`,
+    });
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onExportClick={() => setActiveTab('audit')}
+        hasExecutedEntities={doc.entities.length > 0}
+      />
+
+      {/* Mobile Tab Bar */}
+      <div className="md:hidden bg-white border-b border-slate-200 px-4 py-2 flex items-center gap-2 overflow-x-auto">
+        {(
+          [
+            { id: 'console', label: '编排控制台' },
+            { id: 'modules', label: '能力模块库' },
+            { id: 'rules', label: '确定性规则' },
+            { id: 'audit', label: '审计导出' },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setActiveTab(item.id)}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
+              activeTab === item.id
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      <main className="flex-1">
+        {activeTab === 'console' && (
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-5 flex flex-col gap-5">
+            {/* Deterministic Execution Control Toolbar */}
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3 min-w-0">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                  <ShieldCheck
+                    className={`w-4 h-4 ${
+                      validation.totalBlocks > 0 ? 'text-red-600' : 'text-emerald-600'
+                    }`}
+                  />
+                  确定性规则门禁：
+                  {validation.totalBlocks > 0
+                    ? `${validation.totalBlocks} 项阻断`
+                    : '全部校验通过'}
+                </span>
+                <span aria-hidden="true" className="text-slate-300">
+                  |
+                </span>
+                <span className="text-xs text-slate-600 tabular-nums">
+                  已执行 {doc.executedStepIds.length} / {steps.filter((s) => s.enabled).length} 步
+                </span>
+                <span aria-hidden="true" className="text-slate-300">
+                  |
+                </span>
+                <span className="text-xs text-slate-600 tabular-nums">
+                  几何实体 {doc.entities.length} 个
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={handleResetCanvas}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  清空画布
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteNextStep}
+                  disabled={steps.filter((s) => s.enabled).length === 0}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  单步执行
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteAll}
+                  disabled={steps.filter((s) => s.enabled).length === 0}
+                  className="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  全量确定性执行
+                </button>
+              </div>
+            </div>
+
+            {executionBanner && (
+              <div
+                role={executionBanner.tone === 'error' ? 'alert' : 'status'}
+                className={`px-4 py-2.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-3 ${
+                  executionBanner.tone === 'error'
+                    ? 'bg-red-50 border-red-200 text-red-800'
+                    : executionBanner.tone === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-slate-100 border-slate-200 text-slate-700'
+                }`}
+              >
+                <span>{executionBanner.text}</span>
+                <div className="flex items-center gap-3 shrink-0">
+                  {executionBanner.tone === 'error' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const blockedId = Object.entries(validation.stepStatuses).find(
+                          ([, st]) => st === 'blocked'
+                        )?.[0];
+                        if (blockedId) {
+                          document
+                            .getElementById(`plan-step-el-${blockedId}`)
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }
+                      }}
+                      className="text-xs font-semibold underline"
+                    >
+                      定位受阻步骤
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setExecutionBanner(null)}
+                    className="text-xs underline"
+                  >
+                    关闭提示
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Two-Column Workbench: Left Planner + Right Deterministic CAD Viewport */}
+            <div className="flex flex-col lg:flex-row gap-5 items-start">
+              <PlanBuilderPanel
+                prompt={prompt}
+                onPromptChange={setPrompt}
+                intentSummary={intentSummary}
+                isGenerating={isGenerating}
+                aiError={aiError}
+                onGeneratePlan={handleGeneratePlan}
+                onLoadPreset={handleLoadPreset}
+                steps={steps}
+                catalog={catalog}
+                stepStatuses={validation.stepStatuses}
+                checksByStep={validation.checksByStep}
+                executedStepIds={doc.executedStepIds}
+                totalBlocks={validation.totalBlocks}
+                totalWarnings={validation.totalWarnings}
+                onUpdateParam={handleUpdateParam}
+                onToggleStepEnabled={handleToggleStepEnabled}
+                onMoveStep={handleMoveStep}
+                onRemoveStep={handleRemoveStep}
+                onAddModule={handleAddModule}
+              />
+
+              <div className="flex-1 min-w-0 w-full flex flex-col gap-5">
+                <CadViewport doc={doc} onToggleLayer={handleToggleLayer} />
+
+                {/* Deterministic Command Output Preview */}
+                <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+                    <h2 className="font-display text-sm font-semibold text-slate-900">
+                      确定性 CAD 指令输出流
+                    </h2>
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs text-slate-500 tabular-nums">
+                        已编译 {doc.commandLog.length} 条指令
+                      </span>
+                      {auditLog.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRollbackToRecord(auditLog[0].id)}
+                          className="text-xs font-medium text-blue-600 hover:text-blue-800 inline-flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          撤销上次执行
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {doc.commandLog.length === 0 ? (
+                    <div className="p-4 text-xs text-slate-500">
+                      尚无已编译指令。当计划通过确定性规则校验并执行后，将在此输出标准 AutoLISP 指令流。
+                    </div>
+                  ) : (
+                    <ul className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                      {doc.commandLog.map((cmd, idx) => (
+                        <li
+                          key={cmd.id}
+                          className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono tabular-nums text-slate-400 shrink-0">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            <span className="font-medium text-slate-900 shrink-0">
+                              {cmd.summary}
+                            </span>
+                          </div>
+                          <code className="font-mono text-[11px] text-slate-600 truncate max-w-xl">
+                            {cmd.lispCommand}
+                          </code>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'modules' && (
+          <ModuleCatalogView
+            catalog={catalog}
+            onUpdateDefaultParam={handleUpdateCatalogDefault}
+            onInsertModuleToPlan={(moduleId) => {
+              handleAddModule(moduleId);
+              setActiveTab('console');
+            }}
+          />
+        )}
+
+        {activeTab === 'rules' && (
+          <RulesEngineView
+            rules={rules}
+            totalBlocks={validation.totalBlocks}
+            totalWarnings={validation.totalWarnings}
+            planStepCount={steps.length}
+            onToggleRule={(ruleId) =>
+              setRules((prev) =>
+                prev.map((r) => (r.id === ruleId ? { ...r, enabled: !r.enabled } : r))
+              )
+            }
+            onUpdateRuleSeverity={(ruleId, severity: RuleSeverity) =>
+              setRules((prev) =>
+                prev.map((r) => (r.id === ruleId ? { ...r, severity } : r))
+              )
+            }
+            onUpdateRuleThreshold={(ruleId, value: number) =>
+              setRules((prev) =>
+                prev.map((r) => (r.id === ruleId ? { ...r, thresholdValue: value } : r))
+              )
+            }
+            onResetRules={() => setRules(INITIAL_DETERMINISTIC_RULES)}
+          />
+        )}
+
+        {activeTab === 'audit' && (
+          <AuditExportView
+            doc={doc}
+            auditLog={auditLog}
+            onRollbackToRecord={handleRollbackToRecord}
+          />
+        )}
+      </main>
+    </div>
+  );
+}

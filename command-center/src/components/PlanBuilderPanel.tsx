@@ -1,0 +1,408 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  Clock,
+  Plus,
+  Sparkles,
+  Trash2,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
+import { CAD_PRESETS } from '../core/cadCatalog';
+import {
+  CadModuleDefinition,
+  CadModuleId,
+  CadPreset,
+  PlanStep,
+  RuleCheckResult,
+} from '../core/cadTypes';
+
+interface PlanBuilderPanelProps {
+  prompt: string;
+  onPromptChange: (val: string) => void;
+  intentSummary: string | null;
+  isGenerating: boolean;
+  aiError: string | null;
+  onGeneratePlan: () => void;
+  onLoadPreset: (preset: CadPreset) => void;
+  steps: PlanStep[];
+  catalog: CadModuleDefinition[];
+  stepStatuses: Record<string, 'validated' | 'blocked'>;
+  checksByStep: Record<string, RuleCheckResult[]>;
+  executedStepIds: string[];
+  totalBlocks: number;
+  totalWarnings: number;
+  onUpdateParam: (stepId: string, key: string, value: string | number) => void;
+  onToggleStepEnabled: (stepId: string) => void;
+  onMoveStep: (stepId: string, direction: 'up' | 'down') => void;
+  onRemoveStep: (stepId: string) => void;
+  onAddModule: (moduleId: CadModuleId) => void;
+}
+
+export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
+  prompt,
+  onPromptChange,
+  intentSummary,
+  isGenerating,
+  aiError,
+  onGeneratePlan,
+  onLoadPreset,
+  steps,
+  catalog,
+  stepStatuses,
+  checksByStep,
+  executedStepIds,
+  totalBlocks,
+  totalWarnings,
+  onUpdateParam,
+  onToggleStepEnabled,
+  onMoveStep,
+  onRemoveStep,
+  onAddModule,
+}) => {
+  const [selectedAddModule, setSelectedAddModule] = useState<CadModuleId>('DRAW_BASE_PLATE');
+
+  const getModuleDef = (moduleId: CadModuleId) =>
+    catalog.find((m) => m.id === moduleId);
+
+  return (
+    <aside
+      aria-label="自然语言指令与执行计划编排"
+      className="w-full lg:w-[460px] xl:w-[500px] shrink-0 flex flex-col gap-5"
+    >
+      {/* Natural Language Requirement & AI Planner Box */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-sm font-semibold text-slate-900">
+            01. 自然语言需求解析
+          </h2>
+          <span className="text-xs text-slate-500">AI 仅生成结构化计划</span>
+        </div>
+
+        {/* Presets */}
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-slate-600">工程预设样例</span>
+          <div className="flex flex-wrap gap-1.5">
+            {CAD_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onLoadPreset(preset)}
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
+              >
+                {preset.title}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="cad-nl-input" className="text-xs font-medium text-slate-700">
+            CAD 设计意图描述
+          </label>
+          <textarea
+            id="cad-nl-input"
+            rows={3}
+            value={prompt}
+            onChange={(e) => onPromptChange(e.target.value)}
+            placeholder="例如：生成一块 240x160mm 铝制安装基板，四角倒圆 R12，中心开 Ø50mm 孔，四角布置 Ø10mm 安装孔..."
+            className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 resize-y"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-slate-500">
+            工具选型与参数映射由 Gemini 完成，几何生成受规则约束
+          </p>
+          <button
+            type="button"
+            disabled={isGenerating || prompt.trim().length === 0}
+            onClick={onGeneratePlan}
+            className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            {isGenerating ? '正在解析规划...' : '生成执行计划'}
+          </button>
+        </div>
+
+        {aiError && (
+          <div
+            role="alert"
+            className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 leading-relaxed"
+          >
+            {aiError}
+          </div>
+        )}
+
+        {intentSummary && !aiError && (
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed">
+            <span className="font-semibold text-slate-900">AI 意图拆解：</span>
+            {intentSummary}
+          </div>
+        )}
+      </section>
+
+      {/* Deterministic Execution Plan Sequence */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-sm font-semibold text-slate-900">
+            02. 模块化执行计划
+          </h2>
+          <div className="flex items-center gap-2 text-xs tabular-nums">
+            <span className="text-slate-600">共 {steps.length} 步</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className={totalBlocks > 0 ? 'text-red-600 font-semibold' : 'text-emerald-700 font-medium'}>
+              拦截 {totalBlocks}
+            </span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className={totalWarnings > 0 ? 'text-amber-700 font-medium' : 'text-slate-500'}>
+              告警 {totalWarnings}
+            </span>
+          </div>
+        </div>
+
+        {/* Manual Module Insertion */}
+        <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+          <label htmlFor="manual-module-select" className="sr-only">
+            选择要手动添加的 CAD 操作模块
+          </label>
+          <select
+            id="manual-module-select"
+            value={selectedAddModule}
+            onChange={(e) => setSelectedAddModule(e.target.value as CadModuleId)}
+            className="flex-1 min-w-0 px-2.5 py-1.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-md focus:outline-none focus:border-blue-600"
+          >
+            {catalog.map((mod) => (
+              <option key={mod.id} value={mod.id}>
+                {mod.name} ({mod.id})
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => onAddModule(selectedAddModule)}
+            className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            添加模块
+          </button>
+        </div>
+
+        {/* Steps List */}
+        {steps.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-500">
+            执行计划为空。请点击上方工程预设、输入自然语言需求，或手动添加 CAD 模块。
+          </div>
+        ) : (
+          <ol className="flex flex-col gap-3">
+            {steps.map((step, index) => {
+              const def = getModuleDef(step.moduleId);
+              const checks = checksByStep[step.stepId] || [];
+              const status = stepStatuses[step.stepId] || 'validated';
+              const isExecuted = executedStepIds.includes(step.stepId);
+              const blockCheck = checks.find((c) => c.severity === 'block');
+              const warnCheck = checks.find((c) => c.severity === 'warn');
+
+              return (
+                <li
+                  key={step.stepId}
+                  id={`plan-step-el-${step.stepId}`}
+                  data-testid={`plan-step-${index}`}
+                  className={`border rounded-lg p-3 transition-colors ${
+                    !step.enabled
+                      ? 'bg-slate-50 border-slate-200 opacity-65'
+                      : status === 'blocked'
+                      ? 'bg-red-50/30 border-red-300'
+                      : isExecuted
+                      ? 'bg-emerald-50/20 border-emerald-300'
+                      : 'bg-white border-slate-200'
+                  }`}
+                >
+                  {/* Step Header */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={step.enabled}
+                        onChange={() => onToggleStepEnabled(step.stepId)}
+                        aria-label={`启用步骤 ${index + 1} ${def?.name || step.moduleId}`}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                            {String(index + 1).padStart(2, '0')}.
+                          </span>
+                          <span className="text-sm font-semibold text-slate-900">
+                            {def?.name || step.moduleId}
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-500">
+                            {step.moduleId}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-600 leading-snug">
+                          {step.rationale}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={index === 0}
+                        onClick={() => onMoveStep(step.stepId, 'up')}
+                        aria-label={`上移步骤 ${index + 1} ${def?.name || step.moduleId}`}
+                        className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 rounded"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={index === steps.length - 1}
+                        onClick={() => onMoveStep(step.stepId, 'down')}
+                        aria-label={`下移步骤 ${index + 1} ${def?.name || step.moduleId}`}
+                        className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 rounded"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveStep(step.stepId)}
+                        aria-label={`删除步骤 ${index + 1} ${def?.name || step.moduleId}`}
+                        className="p-1 text-slate-400 hover:text-red-600 rounded"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Configurable Parameters Grid */}
+                  {def && def.parameters.length > 0 && (
+                    <div className="mt-2.5 pt-2.5 border-t border-slate-100 grid grid-cols-2 gap-2">
+                      {def.parameters.map((param) => {
+                        const inputId = `${step.stepId}-${param.key}`;
+                        const value = step.params[param.key] ?? param.defaultValue;
+                        return (
+                          <div key={param.key} className="flex flex-col gap-1">
+                            <label
+                              htmlFor={inputId}
+                              className="text-[11px] font-medium text-slate-600 flex items-center justify-between gap-1"
+                            >
+                              <span className="truncate">{param.label}</span>
+                              {param.unit && (
+                                <span className="font-mono text-slate-400 shrink-0">
+                                  {param.unit}
+                                </span>
+                              )}
+                            </label>
+                            {param.type === 'select' && param.options ? (
+                              <select
+                                id={inputId}
+                                value={String(value)}
+                                disabled={!step.enabled}
+                                onChange={(e) =>
+                                  onUpdateParam(step.stepId, param.key, e.target.value)
+                                }
+                                className="px-2 py-1 text-xs font-mono text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:border-blue-600"
+                              >
+                                {param.options.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : param.type === 'number' ? (
+                              <input
+                                id={inputId}
+                                type="number"
+                                step={param.step ?? 1}
+                                value={value}
+                                disabled={!step.enabled}
+                                onChange={(e) =>
+                                  onUpdateParam(
+                                    step.stepId,
+                                    param.key,
+                                    e.target.value === '' ? 0 : Number(e.target.value)
+                                  )
+                                }
+                                className="px-2 py-1 text-xs font-mono tabular-nums text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:border-blue-600"
+                              />
+                            ) : (
+                              <input
+                                id={inputId}
+                                type="text"
+                                value={String(value)}
+                                disabled={!step.enabled}
+                                onChange={(e) =>
+                                  onUpdateParam(step.stepId, param.key, e.target.value)
+                                }
+                                className="px-2 py-1 text-xs font-mono text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:border-blue-600"
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Deterministic Rule Verdict & Quick Fix */}
+                  <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      {status === 'blocked' && blockCheck ? (
+                        <span className="inline-flex items-center gap-1.5 text-red-700 font-medium">
+                          <XCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>规则拦截：{blockCheck.ruleName}</span>
+                        </span>
+                      ) : isExecuted ? (
+                        <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>已确定性执行</span>
+                        </span>
+                      ) : warnCheck ? (
+                        <span className="inline-flex items-center gap-1.5 text-amber-700 font-medium">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>规则告警：{warnCheck.ruleName}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-slate-600">
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          <span>规则校验通过 · 待执行</span>
+                        </span>
+                      )}
+
+                      {(blockCheck?.suggestedValue !== undefined && blockCheck?.field) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateParam(
+                              step.stepId,
+                              blockCheck.field!,
+                              blockCheck.suggestedValue!
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap shrink-0"
+                        >
+                          <Wrench className="w-3 h-3" />
+                          修正为 {blockCheck.suggestedValue}
+                        </button>
+                      )}
+                    </div>
+
+                    {(blockCheck || warnCheck) && (
+                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                        {(blockCheck || warnCheck)?.message}
+                      </p>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+    </aside>
+  );
+};

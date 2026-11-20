@@ -1,0 +1,221 @@
+import React, { useMemo, useState } from 'react';
+import { Check, Copy, Download, RotateCcw } from 'lucide-react';
+import { CadDocumentState, ExecutionAuditRecord } from '../core/cadTypes';
+import { generateAutoLispScript } from '../core/deterministicEngine';
+
+interface AuditExportViewProps {
+  doc: CadDocumentState;
+  auditLog: ExecutionAuditRecord[];
+  onRollbackToRecord: (recordId: string) => void;
+}
+
+type ExportFormat = 'autolisp' | 'json' | 'commands';
+
+export const AuditExportView: React.FC<AuditExportViewProps> = ({
+  doc,
+  auditLog,
+  onRollbackToRecord,
+}) => {
+  const [format, setFormat] = useState<ExportFormat>('autolisp');
+  const [copied, setCopied] = useState<boolean>(false);
+
+  const exportContent = useMemo(() => {
+    if (format === 'autolisp') {
+      return generateAutoLispScript(doc);
+    }
+    if (format === 'json') {
+      return JSON.stringify(
+        {
+          schema: 'ai4cad.deterministic.ir/v1',
+          layers: doc.layers,
+          entities: doc.entities,
+          commandCount: doc.commandLog.length,
+        },
+        null,
+        2
+      );
+    }
+    return doc.commandLog.length === 0
+      ? '; 尚无已执行的确定性 CAD 指令'
+      : doc.commandLog
+          .map(
+            (c, i) =>
+              `[${String(i + 1).padStart(2, '0')}] ${c.moduleId} | ${c.summary}\n    ${c.lispCommand}`
+          )
+          .join('\n\n');
+  }, [doc, format]);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(exportContent);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard fallback ignored cleanly in non-HTTPS contexts
+    }
+  };
+
+  const handleDownload = () => {
+    const ext = format === 'autolisp' ? 'lsp' : format === 'json' ? 'json' : 'txt';
+    const blob = new Blob([exportContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `ai4cad-deterministic-build.${ext}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="max-w-[1380px] mx-auto px-6 py-6 flex flex-col gap-6">
+      <div className="border-b border-slate-200 pb-5">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+          确定性执行审计与 CAD 脚本导出
+        </h1>
+        <p className="mt-1 text-sm text-slate-600 max-w-3xl">
+          每次执行均经过规则引擎鉴权并记录状态快照，支持一键回滚至任意历史节点，并将确定性几何实体编译为可直接在 AutoCAD / 中望CAD / BricsCAD 中运行的 AutoLISP 脚本或结构化 IR。
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Audit History Table */}
+        <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+            <h2 className="font-display text-sm font-semibold text-slate-900">
+              执行审计记录
+            </h2>
+            <span className="text-xs text-slate-500 tabular-nums">
+              共 {auditLog.length} 条记录
+            </span>
+          </div>
+
+          {auditLog.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              尚未触发任何执行操作。请在编排控制台运行全量或单步确定性执行。
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <th className="py-2.5 px-3 font-medium">时间</th>
+                    <th className="py-2.5 px-3 font-medium">模式</th>
+                    <th className="py-2.5 px-3 font-medium">结果摘要</th>
+                    <th className="py-2.5 px-3 font-medium text-right">实体数</th>
+                    <th className="py-2.5 px-3 font-medium text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {auditLog.map((rec) => (
+                    <tr key={rec.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                        {rec.timestamp.slice(11, 19)}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap text-slate-700">
+                        {rec.mode === 'batch' ? '全量执行' : '单步执行'}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`font-medium ${
+                            rec.status === 'committed' ? 'text-emerald-700' : 'text-red-600'
+                          }`}
+                        >
+                          {rec.status === 'committed' ? '已提交' : '规则拦截'}
+                        </span>
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        <span className="text-slate-700">{rec.summary}</span>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-right text-slate-800">
+                        {rec.entityCountAfter}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => onRollbackToRecord(rec.id)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-800"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          回滚至此
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Deterministic Script Export */}
+        <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+          <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="group"
+              aria-label="选择导出脚本格式"
+              className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
+            >
+              <button
+                type="button"
+                onClick={() => setFormat('autolisp')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  format === 'autolisp'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                AutoLISP (.lsp)
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormat('json')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  format === 'json'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                结构化 IR (JSON)
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormat('commands')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  format === 'commands'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                指令流清单
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? '已复制' : '复制内容'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                下载文件
+              </button>
+            </div>
+          </div>
+
+          <pre className="p-4 bg-slate-950 text-slate-100 font-mono text-xs leading-relaxed overflow-auto max-h-[520px] tabular-nums">
+            <code>{exportContent}</code>
+          </pre>
+        </section>
+      </div>
+    </div>
+  );
+};
