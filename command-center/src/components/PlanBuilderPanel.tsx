@@ -115,7 +115,7 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
 
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs text-slate-500">
-            工具选型与参数映射由 Gemini 完成，几何生成受规则约束
+            工具选型与参数映射由 LLM 完成，几何生成受确定性规则约束
           </p>
           <button
             type="button"
