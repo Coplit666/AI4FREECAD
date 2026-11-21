@@ -88,5 +88,17 @@ curl http://localhost:3000/api/health
   受控 IR → ezdxf 忠实转录 → 回读逐实体对账，**判红即零落盘**（dxfrt 同款交付语义）。
   产物与报告落 `command-center/out/`（`/out/<name>.dxf` 直接下载）。
   前置：`.venv` 安装 `pip install -e ir2dxf`（或 `CC_PYTHON` 指定解释器）。
-- **M-D 规则对齐主仓**：6 条规则映射主仓 RuleLoader 口径；审计导出对齐 digest 追溯链
+- **M-D 规则对齐 + digest 追溯链** ✅
+  - 规则登记 `rules/mechanical-console.yaml` 为唯一真源，口径对齐主仓 RuleLoader
+    （fail-loud / 开头操作符后必须数值 / severity 词表 ERROR·WARNING·INFO·HINT /
+    `条文 N → 编译 M` 兑现判据）；`GET /api/rules` 装载失败即 500（门禁宁可不开），
+    前端回退冻结快照并明示。severity 映射：ERROR→block，其余→warn（明示降级）。
+    `ui:` 扩展块携带引擎键与 UI 阈值；超出表达式语言的语义落在派生属性
+    （layerOk / wallThickness / filletRatio 等，与主仓 slope/Ct 同例）。
+  - 一致性闸门（`npm test`）：YAML 映射 ↔ 引擎冻结快照逐字段相等 + 主仓表达式
+    求值与前端引擎对同一输入**双评估同裁决**（口径互证）。
+  - digest 追溯链（口径同主仓 digest.py：折 LF 再哈希 / canonical JSON 逐字节跨栈同构）：
+    每条审计记录钉入 `rulesDigest`；IR 导出嵌入 `digest` 块（ir_sha256 / rules_sha256）；
+    ir2dxf 报告自算 `ir.sha256`（canonical）与 `ir.file_sha256`（字节折 LF）——
+    DXF → 报告 → IR → 规则快照，全链可独立重算核对。
 - **M-E 并入修订闭环**：审计快照 before/after 作为改图单表达形式

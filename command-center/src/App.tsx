@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Play,
   RotateCcw,
@@ -35,6 +35,7 @@ import {
   executePlanStep,
   validatePlanDeterministically,
 } from './core/deterministicEngine';
+import { canonical_json, content_sha256 } from './core/digest';
 
 function buildStepsFromPreset(preset: CadPreset): PlanStep[] {
   return preset.steps.map((s, idx) => ({
@@ -69,6 +70,7 @@ function createBootState() {
     status: 'committed',
     summary: `初始化基准方案「${initialPreset.title}」(${bootRun.executedStepIds.length} 步)`,
     snapshotBefore: emptyDoc,
+    rulesDigest: content_sha256(canonical_json(INITIAL_DETERMINISTIC_RULES)),
   };
   return {
     prompt: initialPreset.prompt,
@@ -99,12 +101,39 @@ export default function App() {
     tone: 'neutral' | 'success' | 'error';
     text: string;
   } | null>(null);
+  const [rulesNote, setRulesNote] = useState<string | null>(null);
+
+  // M-D①：规则登记装载（fail-loud 服务端口径）。装载失败回退冻结快照并明示，不静默。
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/rules')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((data: { rules?: DeterministicRule[]; treeDigest?: string }) => {
+        if (cancelled || !data?.rules?.length) return;
+        setRules(data.rules);
+        setRulesNote(
+          `规则登记已自 rules/ 装载：${data.rules.length} 条 · 树指纹 ${data.treeDigest ?? '—'}`
+        );
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setRulesNote(
+          `规则登记装载失败，已回退冻结快照：${err instanceof Error ? err.message : '未知错误'}`
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Real-time deterministic validation against current rules & document state
   const validation = useMemo(
     () => validatePlanDeterministically(steps, rules, createInitialDocumentState()),
     [steps, rules]
   );
+
+  // M-D②：执行时生效规则集内容指纹——审计记录与导出共用（产物 → 规则快照追溯链）
+  const rulesDigest = useMemo(() => content_sha256(canonical_json(rules)), [rules]);
 
   const handleLoadPreset = (preset: CadPreset) => {
     setPrompt(preset.prompt);
@@ -256,6 +285,7 @@ export default function App() {
         status: 'rejected',
         summary: `在步骤 ${blockedStep?.moduleId || ''} 触发确定性规则拦截，已中止提交`,
         snapshotBefore,
+        rulesDigest,
       };
       setAuditLog((prev) => [record, ...prev]);
       setExecutionBanner({
@@ -277,6 +307,7 @@ export default function App() {
       status: 'committed',
       summary: `全量确定性执行 ${result.executedStepIds.length} 步，生成 ${result.nextDoc.entities.length} 个几何实体`,
       snapshotBefore,
+      rulesDigest,
     };
     setAuditLog((prev) => [record, ...prev]);
     setExecutionBanner({
@@ -315,6 +346,7 @@ export default function App() {
           status: 'rejected',
           summary: `单步执行 ${nextStep.moduleId} 被规则拦截：${blockMsg}`,
           snapshotBefore,
+          rulesDigest,
         },
         ...prev,
       ]);
@@ -338,6 +370,7 @@ export default function App() {
         status: 'committed',
         summary: `单步执行 ${nextStep.moduleId} 成功`,
         snapshotBefore,
+        rulesDigest,
       },
       ...prev,
     ]);
@@ -488,6 +521,22 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {rulesNote && (
+              <div
+                role="status"
+                className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 flex flex-wrap items-center justify-between gap-3"
+              >
+                <span className="font-mono">{rulesNote}</span>
+                <button
+                  type="button"
+                  onClick={() => setRulesNote(null)}
+                  className="text-xs underline text-slate-500"
+                >
+                  关闭
+                </button>
+              </div>
+            )}
 
             {executionBanner && (
               <div
@@ -652,6 +701,7 @@ export default function App() {
           <AuditExportView
             doc={doc}
             auditLog={auditLog}
+            rulesDigest={rulesDigest}
             onRollbackToRecord={handleRollbackToRecord}
           />
         )}

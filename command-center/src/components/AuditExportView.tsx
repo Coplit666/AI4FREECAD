@@ -2,10 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { Check, Copy, Download, FileDown, RotateCcw, ShieldCheck, ShieldX } from 'lucide-react';
 import { CadDocumentState, ExecutionAuditRecord } from '../core/cadTypes';
 import { generateAutoLispScript } from '../core/deterministicEngine';
+import { CC_ENGINE_ID, canonical_json, content_sha256 } from '../core/digest';
 
 interface AuditExportViewProps {
   doc: CadDocumentState;
   auditLog: ExecutionAuditRecord[];
+  /** 当前生效规则集内容指纹（App 计算，导出嵌入追溯链） */
+  rulesDigest: string;
   onRollbackToRecord: (recordId: string) => void;
 }
 
@@ -13,6 +16,14 @@ type ExportFormat = 'autolisp' | 'json' | 'commands';
 
 interface DxfReport {
   status?: string;
+  ir?: {
+    content_sha256?: string;
+    file_sha256?: string;
+    entities?: number;
+    layers?: number;
+    census?: Record<string, number>;
+  };
+  dxf?: { path?: string | null };
   reconcile?: {
     ir_total?: number;
     dxf_total?: number;
@@ -21,6 +32,8 @@ interface DxfReport {
     extra?: string[];
     notes?: string[];
   };
+  /** 服务端从报告透传的 IR 内容指纹（canonical，64 位），用于前端追溯链对照 */
+  ir_sha256?: string;
 }
 
 interface DxfResult {
@@ -34,6 +47,7 @@ interface DxfResult {
 export const AuditExportView: React.FC<AuditExportViewProps> = ({
   doc,
   auditLog,
+  rulesDigest,
   onRollbackToRecord,
 }) => {
   const [format, setFormat] = useState<ExportFormat>('autolisp');
@@ -45,12 +59,24 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
       return generateAutoLispScript(doc);
     }
     if (format === 'json') {
+      // M-D② 追溯链：ir_sha256 覆盖不含 digest 块的 canonical IR；
+      // 与 ir2dxf 报告的 ir.content_sha256（Python 同口径 canonical）可逐字节对照。
+      const irPayload = {
+        schema: 'ai4cad.deterministic.ir/v1',
+        layers: doc.layers,
+        entities: doc.entities,
+        commandCount: doc.commandLog.length,
+      };
       return JSON.stringify(
         {
-          schema: 'ai4cad.deterministic.ir/v1',
-          layers: doc.layers,
-          entities: doc.entities,
-          commandCount: doc.commandLog.length,
+          ...irPayload,
+          digest: {
+            covers: 'ir-without-digest',
+            ir_sha256: content_sha256(canonical_json(irPayload)),
+            rules_sha256: rulesDigest,
+            engine: CC_ENGINE_ID,
+            created: new Date().toISOString(),
+          },
         },
         null,
         2
@@ -64,7 +90,7 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
               `[${String(i + 1).padStart(2, '0')}] ${c.moduleId} | ${c.summary}\n    ${c.lispCommand}`
           )
           .join('\n\n');
-  }, [doc, format]);
+  }, [doc, format, rulesDigest]);
 
   const handleCopy = async () => {
     try {
@@ -347,6 +373,13 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
                     </a>
                   )}
                 </div>
+                {/* M-D② 追溯链：DXF → 报告 → IR 指纹 → 规则指纹 */}
+                {dxf.report?.ir_sha256 && (
+                  <p className="text-[11px] text-slate-500 font-mono break-all leading-relaxed">
+                    追溯链：ir_sha256 {dxf.report.ir_sha256.slice(0, 16)}…（报告/导出两侧同口径）·
+                    rules_sha256 {rulesDigest.slice(0, 16)}…
+                  </p>
+                )}
                 {(rec?.notes?.length ?? 0) > 0 && (
                   <ul className="text-xs text-slate-500 list-disc pl-5">
                     {rec?.notes?.map((n) => <li key={n}>{n}</li>)}

@@ -125,6 +125,11 @@ def load(path: Path) -> dict:
     return parse(data)
 
 
+def raw_of(data: dict) -> dict:
+    """去掉 parse 附加的 census，还原装载时的原始 IR 形状（内容指纹覆盖原始语义）。"""
+    return {k: v for k, v in data.items() if k != "census"}
+
+
 def census(entities: list) -> dict:
     counts: dict[str, int] = {}
     for entity in entities:

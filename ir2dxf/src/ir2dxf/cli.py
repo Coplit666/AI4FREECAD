@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, build, ir, reconcile
+from .digest import content_sha256, file_sha256
 from .ir import IrError
 
 RC_GREEN, RC_RED, RC_PRECONDITION = 0, 1, 2
@@ -51,6 +52,10 @@ def summary_md(payload: dict) -> str:
 
 def run(ir_path: Path, out_path: Path, report_path: Path | None) -> int:
     data = ir.load(ir_path)
+    # 指纹链（M-D②）：content = canonical JSON 语义指纹（与前端 digest.ir_sha256 同口径可对照）；
+    # file = 原始文件字节折 LF（主仓 data_sha256 口径）。两者都由本载体自算，不信调用方报数。
+    ir_content_sha256 = content_sha256(ir.raw_of(data))
+    ir_file_sha256 = file_sha256(ir_path)
 
     staging = out_path.with_name(out_path.name + ".staging")
     doc, _msp = build.build(data)
@@ -65,6 +70,8 @@ def run(ir_path: Path, out_path: Path, report_path: Path | None) -> int:
         "delivered": result["status"] == "green",
         "ir": {
             "path": str(ir_path),
+            "sha256": ir_content_sha256,
+            "file_sha256": ir_file_sha256,
             "layers": len(data["layers"]),
             "entities": len(data["entities"]),
             "census": data.get("census", {}),
