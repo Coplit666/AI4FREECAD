@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ir2dxf"
+version = "0.1.0"
+description = "Command Center 受控 IR → DXF 忠实转录与逐实体回读对账（ai4cad M-C 载体）"
+requires-python = ">=3.10"
+dependencies = ["ezdxf>=1.4"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+ir2dxf = "ir2dxf.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["ir2dxf"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
