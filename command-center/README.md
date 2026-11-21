@@ -73,21 +73,21 @@ LLM_API_KEY=
 LLM_MODEL=
 ```
 
-### 运行时锁定与思考关闭（qwen3.5 实测踩坑记录）
+### qwen3.5 实测踩坑记录（2026-11-21，两独立问题）
 
-- **思考关闭**：qwen3.5 系思考为模板硬编码，API 开关全无效（上游 bug #1990）。
+- **思考关闭（已解决）**：qwen3.5 系思考为模板硬编码，API 开关全无效（上游 bug #1990）。
   有效做法：My Models → 模型 → Prompt 模板，把末尾 `enable_thinking` if/else 块
-  替换为无条件 `{{- '<think>\n\n</think>\n\n' }}`。
-- **运行时锁定**：LM Studio 会自动升级 llama.cpp 运行时；vulkan **2.80.1** 对本模型
-  输出纯乱码（prompt 正确、token 崩坏），2.67.0 正常。0.4.28 无关闭自动升级的开关，
-  用 `scripts/runtime-guard.sh` 护栏钉回（可挂定时任务，每 30 分钟幂等执行）：
-
-```bash
-bash scripts/runtime-guard.sh   # 钉选变化时自动重载模型
-```
-
-- **流式注意**：llama.cpp 2.67.0 的 grammar 约束下 `stream:true` 返回空流，
-  本仓库 provider 已默认非流式；需要流式时 `LLM_EXTRA_BODY={"stream":true}`。
+  替换为无条件 `{{- '<think>\n\n</think>\n\n' }}`（本机已改）。
+- **随机塌缩（模型层，无解，换模型）**：llama.cpp 对 Qwen3.5（DeltaNet 混合架构 + MTP）
+  的推理支持尚不成熟——unsloth GGUF 在**任何引擎版本上都会随机退化**（乱码 ?×N /
+  grammar 400 / 空 content，形态随引擎版本而异，塌缩本身不变）。
+  实测 vulkan 2.67.0 与 2.80.1 均出现过；引擎重载/版本切换只改变外观。
+  调配置救不了，正解是换非思考稳定模型（如 `qwen3-4b-instruct-2507`）。
+- **架构兜底**：模型级不稳定由确定性门禁兜住——塌缩期产生的垃圾计划被
+  规则引擎拦截，零落图（`scripts/plan-gate-check.mts` 可复演）。
+- **流式注意（归因待重验）**：grammar 约束下 `stream:true` 曾观察到 200 空流，
+  provider 已默认非流式；该现象当时处于塌缩期，未必是独立 bug。
+  需要流式时 `LLM_EXTRA_BODY={"stream":true}`。
 
 ## 验证
 
