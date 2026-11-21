@@ -26,6 +26,10 @@ export interface LlmConfig {
   model: string;
   temperature: number;
   timeoutMs: number;
+  /** 顶层透传字段（LLM_EXTRA_BODY，JSON 对象）——provider 专属旋钮的通用出口，
+   *  如 LM Studio 的 reasoning_budget、云端的 reasoning_effort。会覆盖 core 字段，
+   *  但 response_format 由降级阶梯最后写入、不受其影响。 */
+  extraBody?: Record<string, unknown>;
 }
 
 export type LlmFormatMode = 'json_schema' | 'json_object' | 'none';
@@ -45,12 +49,25 @@ export class LlmError extends Error {
 export function readLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig | null {
   const baseUrl = (env.LLM_BASE_URL || '').trim().replace(/\/+$/, '');
   if (!baseUrl) return null;
+  let extraBody: Record<string, unknown> | undefined;
+  const rawExtra = (env.LLM_EXTRA_BODY || '').trim();
+  if (rawExtra) {
+    try {
+      const parsed = JSON.parse(rawExtra) as unknown;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        extraBody = parsed as Record<string, unknown>;
+      }
+    } catch {
+      throw new LlmError(0, 'config', `LLM_EXTRA_BODY 不是合法 JSON 对象：${rawExtra.slice(0, 120)}`);
+    }
+  }
   return {
     baseUrl,
     apiKey: (env.LLM_API_KEY || '').trim(),
     model: (env.LLM_MODEL || '').trim(),
     temperature: Number(env.LLM_TEMPERATURE ?? 0.2) || 0.2,
     timeoutMs: Number(env.LLM_TIMEOUT_MS ?? 120000) || 120000,
+    extraBody,
   };
 }
 
@@ -101,6 +118,52 @@ export interface ChatJsonResult {
 
 const FORMAT_MODES: LlmFormatMode[] = ['json_schema', 'json_object', 'none'];
 
+/** 流式优先：思考型本地模型（qwen3.5 等）非流式时响应头要等全量生成完，
+ *  会撞 undici 300s 头超时墙；SSE 首字节即回。兼容各家 OpenAI 流块格式。 */
+async function readStreamContent(res: Response): Promise<string> {
+  const contentType = res.headers.get('content-type') ?? '';
+  if (!contentType.includes('text/event-stream')) {
+    // 端点忽略 stream:true 直接回 JSON → 按非流式解析
+    const data = (await res.json().catch(() => null)) as {
+      choices?: Array<{ message?: { content?: unknown } }>;
+    } | null;
+    const content = data?.choices?.[0]?.message?.content;
+    return typeof content === 'string' ? content : '';
+  }
+  const reader = res.body?.getReader();
+  if (!reader) throw new LlmError(502, 'empty', '响应无可读流。');
+  const decoder = new TextDecoder();
+  let buf = '';
+  let content = '';
+  let done = false;
+  while (!done) {
+    const { done: rdDone, value } = await reader.read();
+    if (rdDone) break;
+    buf += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (payload === '[DONE]') {
+        done = true;
+        break;
+      }
+      try {
+        const chunk = JSON.parse(payload) as {
+          choices?: Array<{ delta?: { content?: unknown } }>;
+        };
+        const delta = chunk?.choices?.[0]?.delta;
+        if (typeof delta?.content === 'string') content += delta.content;
+      } catch {
+        // 心跳/注释行，忽略
+      }
+    }
+  }
+  return content;
+}
+
 export async function chatJson(
   config: LlmConfig,
   model: string,
@@ -117,6 +180,8 @@ export async function chatJson(
       model,
       messages,
       temperature: config.temperature,
+      stream: true,
+      ...(config.extraBody ?? {}),
     };
     if (mode === 'json_schema') {
       body.response_format = {
@@ -148,19 +213,24 @@ export async function chatJson(
     }
 
     if (res.ok) {
-      const data = (await res.json().catch(() => null)) as {
-        choices?: Array<{ message?: { content?: unknown } }>;
-      } | null;
-      const content = data?.choices?.[0]?.message?.content;
-      if (typeof content === 'string' && content.trim().length > 0) {
+      const content = await readStreamContent(res);
+      if (content.trim().length > 0) {
         return { content, formatMode: mode };
       }
-      throw new LlmError(502, 'empty', '模型返回了空内容。');
+      // 思考型模型（qwen3.5 系）会把 max_tokens 全部耗在 reasoning 上：上游 bug
+      // lmstudio-bug-tracker#1990 —— API 关思考开关全被忽略。给可操作出路。
+      throw new LlmError(
+        502,
+        'empty',
+        '模型返回了空内容：思考把 token 预算耗尽。出路：① LM Studio → My Models → 本模型 → ' +
+          '提示词模板，移除思考预填充；② 改用非思考模型（如 qwen3-4b-instruct）；' +
+          '③ 调大 LLM_EXTRA_BODY 的 max_tokens。'
+      );
     }
 
     const upstream = await res.text().catch(() => '');
     if (res.status === 400 || res.status === 422) {
-      // 请求被拒：多半是 response_format 不受支持 → 降一级输出模式重试
+      // 请求被拒：多半是 response_format 或 stream 不受支持 → 降一级输出模式重试
       lastError = new LlmError(res.status, 'request', `HTTP ${res.status}: ${truncate(upstream)}`);
       continue;
     }

@@ -197,6 +197,80 @@ test('chatJson: 401 鉴权失败立即抛出，不重试降级', async () => {
   }
 });
 
+test('chatJson: SSE 流式响应累积 content（LM Studio 思考模型场景）', async () => {
+  const chunk = (obj: unknown) => `data: ${JSON.stringify(obj)}`;
+  const sse = [
+    chunk({ choices: [{ delta: { role: 'assistant', reasoning_content: '思考中' } }] }),
+    '',
+    chunk({ choices: [{ delta: { reasoning_content: '继续思考' } }] }),
+    '',
+    chunk({ choices: [{ delta: { content: '{"intentSummary":"完成"' } }] }),
+    '',
+    chunk({ choices: [{ delta: { content: ',"steps":[]}' } }] }),
+    '',
+    chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] }),
+    '',
+    'data: [DONE]',
+    '',
+  ].join('\n');
+  const mock = await startMock([
+    {
+      match: (m, p) => m === 'POST' && p === '/v1/chat/completions',
+      handle: (req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(sse);
+      },
+    },
+  ]);
+  try {
+    const result = await chatJson(makeConfig(mock.url), 'mock-model', {
+      system: 'sys',
+      user: 'usr',
+      jsonSchemaName: 'ai4cad_plan',
+      jsonSchema: { type: 'object' },
+    });
+    assert.equal(result.formatMode, 'json_schema');
+    const parsed = JSON.parse(result.content) as { intentSummary: string; steps: unknown[] };
+    assert.equal(parsed.intentSummary, '完成');
+    assert.deepEqual(parsed.steps, []);
+    const sent = mock.requests[0].body;
+    assert.equal(sent.stream, true); // 流式请求标记
+  } finally {
+    await mock.close();
+  }
+});
+
+test('chatJson: LLM_EXTRA_BODY 顶层透传（provider 专属旋钮出口）', async () => {
+  const mock = await startMock([
+    { match: (m, p) => m === 'POST' && p === '/v1/chat/completions', handle: chatContent(PLAN_JSON) },
+  ]);
+  try {
+    const cfg: LlmConfig = {
+      ...makeConfig(mock.url),
+      extraBody: { reasoning_budget: 0, response_format: { type: 'garbage' } },
+    };
+    await chatJson(cfg, 'mock-model', {
+      system: 'sys',
+      user: 'usr',
+      jsonSchemaName: 'ai4cad_plan',
+      jsonSchema: { type: 'object' },
+    });
+    const sent = mock.requests[0].body;
+    assert.equal(sent.reasoning_budget, 0);
+    const rf = sent.response_format as Record<string, unknown>;
+    assert.equal(rf.type, 'json_schema'); // 降级阶梯最后写入，不被 extraBody 破坏
+  } finally {
+    await mock.close();
+  }
+});
+
+test('readLlmConfig: LLM_EXTRA_BODY 非法 JSON → fail-loud', () => {
+  assert.throws(
+    () => readLlmConfig({ LLM_BASE_URL: 'http://x/v1', LLM_EXTRA_BODY: '{bad' } as unknown as NodeJS.ProcessEnv),
+    LlmError
+  );
+});
+
 test('chatJson: 端点不可达 → LlmError status=0 带指引', async () => {
   await assert.rejects(
     chatJson(makeConfig('http://127.0.0.1:9/v1'), 'mock-model', {

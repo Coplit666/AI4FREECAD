@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import path from 'path';
 import { spawn } from 'node:child_process';
@@ -18,6 +18,10 @@ import { load_rules_dir, RuleFileError } from './src/server/ruleLoader.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// 装载顺序：.env.local 优先，.env 兜底；shell 环境变量始终最高（dotenv 默认不覆盖已存在变量）
+dotenv.config({ path: path.join(__dirname, '.env.local') });
+dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
 /** DXF 产物目录（/out 静态下载）；IR 与对账报告同名落盘。 */
