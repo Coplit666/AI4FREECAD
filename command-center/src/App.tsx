@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Eraser,
+  FolderOpen,
   Play,
   RotateCcw,
   ShieldCheck,
@@ -20,6 +21,8 @@ import {
 } from './core/cadCatalog';
 import {
   CadDocumentState,
+  CadEntity,
+  CadLayer,
   CadModuleDefinition,
   CadModuleId,
   CadPreset,
@@ -159,6 +162,60 @@ export default function App() {
   const handleResetSession = () => {
     clearSession();
     window.location.reload();
+  };
+
+  // DXF 装载：既有图纸进视口（dxf2ir 载体，fail-closed——未识别项如实列账，不静默丢弃）
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isLoadingDxf, setIsLoadingDxf] = useState<boolean>(false);
+
+  const handleLoadDxfFile = async (file: File) => {
+    setIsLoadingDxf(true);
+    setAiError(null);
+    setExecutionBanner(null);
+    try {
+      const contentBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+        reader.onerror = () => reject(new Error('文件读取失败'));
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch('/api/load-dxf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: file.name, contentBase64 }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !data?.ir) {
+        setExecutionBanner({ tone: 'error', text: data?.error || 'DXF 装载请求失败。' });
+        return;
+      }
+      const ir = data.ir as { layers: CadLayer[]; entities: CadEntity[] };
+      setDoc({ layers: ir.layers, entities: ir.entities, commandLog: [], executedStepIds: [] });
+      setSteps([]);
+      const un = (data.report?.unrecognized ?? []) as Array<{ type: string; layer: string; count: number }>;
+      const unCount = un.reduce((n: number, u) => n + u.count, 0);
+      setIntentSummary(
+        `已装载 ${file.name}：${ir.entities.length} 实体 / ${ir.layers.length} 图层${
+          unCount ? `，${unCount} 项未识别（fail-closed 如实入账）` : '，零未识别'
+        }`
+      );
+      setExecutionBanner({
+        tone: unCount ? 'neutral' : 'success',
+        text: unCount
+          ? `装载完成：${ir.entities.length} 实体已入视口；${unCount} 项未识别已如实列账（${un
+              .map((u) => `${u.type}@${u.layer}×${u.count}`)
+              .join('、')}）——报告可在 /out 下载。`
+          : `装载完成：${ir.entities.length} 实体 / ${ir.layers.length} 图层全部识别，零未识别。`,
+      });
+    } catch (err: unknown) {
+      setExecutionBanner({
+        tone: 'error',
+        text: err instanceof Error ? err.message : '装载请求失败',
+      });
+    } finally {
+      setIsLoadingDxf(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
   const handleLoadPreset = (preset: CadPreset) => {
@@ -519,6 +576,25 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".dxf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleLoadDxfFile(f);
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isLoadingDxf}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-40 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  {isLoadingDxf ? '装载中…' : '装载 DXF'}
+                </button>
                 <button
                   type="button"
                   onClick={handleResetCanvas}

@@ -149,9 +149,9 @@ interface ExecResult {
   timedOut?: boolean;
 }
 
-function runIr2dxf(python: string, irPath: string, outPath: string, reportPath: string): Promise<ExecResult> {
+function runBridge(python: string, moduleArgs: string[]): Promise<ExecResult> {
   return new Promise((resolve) => {
-    const child = spawn(python, ['-I', '-m', 'ir2dxf', irPath, '-o', outPath, '--report', reportPath], {
+    const child = spawn(python, ['-I', '-m', ...moduleArgs], {
       windowsHide: true,
     });
     let stdout = '';
@@ -345,7 +345,7 @@ async function startServer() {
       const reportPath = path.join(OUT_DIR, `${base}.report.json`);
       await fsp.writeFile(irPath, JSON.stringify(ir, null, 2), 'utf8');
 
-      const run = await runIr2dxf(python, irPath, dxfPath, reportPath);
+      const run = await runBridge(python, ['ir2dxf', irPath, '-o', dxfPath, '--report', reportPath]);
       if (run.spawnError) {
         res.status(500).json({ error: `无法启动 ir2dxf 子进程：${run.spawnError.message}` });
         return;
@@ -385,6 +385,68 @@ async function startServer() {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : '未知错误';
       res.status(500).json({ error: `DXF 编译失败：${message}` });
+    }
+  });
+
+  // DXF 装载（dxf2ir 载体）：前端上传 DXF（base64）→ fail-closed 提取受控 IR。
+  // 未识别实体不判红，如实进报告（装载本来就是"带账目收进来"）。
+  app.post('/api/load-dxf', async (req, res) => {
+    const name = typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name.trim() : 'drawing.dxf';
+    const contentBase64 = typeof req.body?.contentBase64 === 'string' ? req.body.contentBase64 : '';
+    if (!contentBase64) {
+      res.status(400).json({ error: '缺少 DXF 内容（contentBase64）。' });
+      return;
+    }
+
+    const python = resolveBridgePython();
+    if (!python) {
+      res.status(500).json({
+        error: '未找到 Python 解释器（工作区 .venv）。请先安装 dxf2ir 载体（pip install -e dxf2ir），或用 CC_PYTHON 显式指定。',
+      });
+      return;
+    }
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const base = `import-${stamp}`;
+    try {
+      await fsp.mkdir(OUT_DIR, { recursive: true });
+      const dxfPath = path.join(OUT_DIR, `${base}.dxf`);
+      const irPath = path.join(OUT_DIR, `${base}.ir.json`);
+      const reportPath = path.join(OUT_DIR, `${base}.report.json`);
+      await fsp.writeFile(dxfPath, Buffer.from(contentBase64, 'base64'));
+
+      const run = await runBridge(python, ['dxf2ir', dxfPath, '-o', irPath, '--report', reportPath]);
+      if (run.spawnError) {
+        res.status(500).json({ error: `无法启动 dxf2ir 子进程：${run.spawnError.message}` });
+        return;
+      }
+      if (run.timedOut) {
+        res.status(504).json({ error: `dxf2ir 装载超时（${EXEC_TIMEOUT_MS}ms），已终止。` });
+        return;
+      }
+
+      const report = await fsp.readFile(reportPath, 'utf8').then(JSON.parse).catch(() => null);
+      if (run.code === 0) {
+        const ir = await fsp.readFile(irPath, 'utf8').then(JSON.parse).catch(() => null);
+        res.json({
+          ok: true,
+          ir,
+          report,
+          dxfUrl: `/out/${base}.dxf`,
+          reportUrl: `/out/${base}.report.json`,
+        });
+        return;
+      }
+      const missingModule = run.stderr.includes('No module named') && run.stderr.includes('dxf2ir');
+      res.status(run.code === 2 ? 400 : 500).json({
+        error: missingModule
+          ? 'dxf2ir 载体未安装到该 Python 环境：pip install -e dxf2ir（工作区根目录）。'
+          : `dxf2ir 前置不满足（exit ${run.code}）：${run.stderr.trim().slice(-400) || '详见报告'}`,
+        report,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : '未知错误';
+      res.status(500).json({ error: `DXF 装载失败：${message}` });
     }
   });
 

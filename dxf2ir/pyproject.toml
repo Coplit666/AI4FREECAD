@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dxf2ir"
+version = "0.1.0"
+description = "Command Center DXF → 受控 IR fail-closed 装载（模板约束识别，认不出就明说）"
+requires-python = ">=3.10"
+dependencies = ["ezdxf>=1.4"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+dxf2ir = "dxf2ir.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["dxf2ir"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

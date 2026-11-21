@@ -117,4 +117,12 @@ curl http://localhost:3000/api/health
     每条审计记录钉入 `rulesDigest`；IR 导出嵌入 `digest` 块（ir_sha256 / rules_sha256）；
     ir2dxf 报告自算 `ir.sha256`（canonical）与 `ir.file_sha256`（字节折 LF）——
     DXF → 报告 → IR → 规则快照，全链可独立重算核对。
-- **M-E 并入修订闭环**：审计快照 before/after 作为改图单表达形式
+- **M-E 修订闭环（支线内版）** 🚧
+  - **会话持久化** ✅ 图纸/审计/规则/计划跨刷新保留（fail-safe localStorage，
+    版本号键，损坏即回退初始态）；「重置会话」按钮恢复初始演示方案。
+  - **DXF 装载（能改图）** ✅ `POST /api/load-dxf` 调 `dxf2ir` 载体（工作区 `../dxf2ir/`，
+    与 ir2dxf 互补构成 IR↔DXF 双向）：**模板约束识别**——只认五类受控形状
+    （矩形/倒圆矩形/胶囊槽/圆/CENTER 线中心线/线性标注），认不出的一条不丢
+    如实列账；图层线型降级、ACI 颜色映射均明记 notes。判据：装载→导出→再装载
+    逐实体签名零差异（往返不变量，含幂等轮次）。
+  - **改图单导出**（待做）：审计快照 before/after → 结构化 diff → Markdown/JSON 改图单。
