@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import { fileURLToPath } from 'url';
-import { INITIAL_CAD_MODULES } from './src/core/cadCatalog.ts';
+import { CAD_PRESETS, INITIAL_CAD_MODULES } from './src/core/cadCatalog.ts';
 import { CadModuleDefinition, CadModuleId } from './src/core/cadTypes.ts';
 import {
   chatJson,
@@ -113,6 +113,19 @@ function buildSystemInstruction(
     })
     .join('\n\n');
 
+  // 少样本示例（从首个预设动态生成，与目录保持同步）：小模型对结构化映射高度
+  // 依赖 in-context 模仿——没有示例时 qwen3.5-9b 会把孔阵列/倒圆/标注全映射成
+  // 单一模块。示例要点：特征前必先基板；孔阵列用 ARRAY_MOUNTING_HOLES。
+  const example = CAD_PRESETS[0];
+  const examplePlan = {
+    intentSummary: example.title,
+    steps: example.steps.map((s) => ({
+      moduleId: s.moduleId,
+      rationale: s.rationale,
+      params: s.params,
+    })),
+  };
+
   return `你是 AI4CAD Command Center 的工程规划调度器。
 你的职责是将用户的自然语言 CAD 设计需求，拆解并映射到下方受控的确定性 CAD 操作模块序列（Execution Plan）。
 重要原则：
@@ -121,9 +134,17 @@ function buildSystemInstruction(
 3. 如果当前图纸尚未有基板（hasPlate=${Boolean(docSummary.hasPlate)}），且用户需求涉及特征（孔、槽、倒圆、中心线、标注），必须先安排 DRAW_BASE_PLATE。
 4. 图层名称必须以 CAD_ 或 ISO_ 开头（例如 CAD_OUTLINE, CAD_HOLES, CAD_SLOTS, CAD_CENTER, CAD_DIM）。
 5. 使用简洁专业的中文工程语言编写 intentSummary 与每一步的 rationale。
+6. 多个孔用一次 ARRAY_MOUNTING_HOLES（rows×cols+edgeMargin）表达，不要逐个画圆；
+   倒圆用 ADD_CORNER_FILLET；中心线用 ADD_CENTERLINES；外廓尺寸用 ADD_LINEAR_DIMENSION。
+7. 严格模仿下方示例的模块顺序与参数风格。
 
 可用 CAD 模块列表：
 ${catalogPrompt}
+
+示例（供模仿的完整映射，不要原样照抄需求）：
+需求："${example.prompt}"
+正确计划：
+${JSON.stringify(examplePlan, null, 1)}
 
 输出要求：只输出一个 JSON 对象，结构为 {"intentSummary": string, "steps": [{"moduleId": string, "rationale": string, "params": object}]}，不要输出任何 JSON 以外的内容。`;
 }
