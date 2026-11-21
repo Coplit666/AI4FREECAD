@@ -3,6 +3,7 @@ import { Check, Copy, Download, FileDown, RotateCcw, ShieldCheck, ShieldX } from
 import { CadDocumentState, ExecutionAuditRecord } from '../core/cadTypes';
 import { generateAutoLispScript } from '../core/deterministicEngine';
 import { CC_ENGINE_ID, canonical_json, content_sha256 } from '../core/digest';
+import { buildChangeSheet, changeSheetToMarkdown, successorSnapshot } from '../core/changeSheet';
 
 interface AuditExportViewProps {
   doc: CadDocumentState;
@@ -12,7 +13,7 @@ interface AuditExportViewProps {
   onRollbackToRecord: (recordId: string) => void;
 }
 
-type ExportFormat = 'autolisp' | 'json' | 'commands';
+type ExportFormat = 'sheet' | 'autolisp' | 'json' | 'commands';
 
 interface DxfReport {
   status?: string;
@@ -50,11 +51,34 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
   rulesDigest,
   onRollbackToRecord,
 }) => {
-  const [format, setFormat] = useState<ExportFormat>('autolisp');
+  const [format, setFormat] = useState<ExportFormat>('sheet');
+  const [sheetRecordId, setSheetRecordId] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [dxf, setDxf] = useState<DxfResult>({ status: 'idle' });
 
+  // M-E：已提交记录（改图单的 diff 对象）；auditLog 最新在前
+  const committedRecords = useMemo(() => auditLog.filter((r) => r.status === 'committed'), [auditLog]);
+  const effectiveSheetRecord =
+    committedRecords.find((r) => r.id === sheetRecordId) ?? committedRecords[0] ?? null;
+
   const exportContent = useMemo(() => {
+    if (format === 'sheet') {
+      if (!effectiveSheetRecord) {
+        return '尚无已提交的执行——改图单需要至少一次已通过确定性门禁的执行记录。';
+      }
+      const snaps = successorSnapshot(auditLog, effectiveSheetRecord.id, doc);
+      if (!snaps) return '无法重建改前/改后状态（审计链断裂）。';
+      const sheet = buildChangeSheet(snaps.before, snaps.after, {
+        recordId: effectiveSheetRecord.id,
+        timestamp: effectiveSheetRecord.timestamp,
+        mode: effectiveSheetRecord.mode,
+        executedModules: effectiveSheetRecord.executedModules,
+        status: effectiveSheetRecord.status,
+        summary: effectiveSheetRecord.summary,
+        rulesDigest,
+      });
+      return changeSheetToMarkdown(sheet);
+    }
     if (format === 'autolisp') {
       return generateAutoLispScript(doc);
     }
@@ -90,7 +114,7 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
               `[${String(i + 1).padStart(2, '0')}] ${c.moduleId} | ${c.summary}\n    ${c.lispCommand}`
           )
           .join('\n\n');
-  }, [doc, format, rulesDigest]);
+  }, [doc, auditLog, format, rulesDigest, effectiveSheetRecord]);
 
   const handleCopy = async () => {
     try {
@@ -103,12 +127,16 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
   };
 
   const handleDownload = () => {
-    const ext = format === 'autolisp' ? 'lsp' : format === 'json' ? 'json' : 'txt';
+    const ext = format === 'sheet' ? 'md' : format === 'autolisp' ? 'lsp' : format === 'json' ? 'json' : 'txt';
+    const filename =
+      format === 'sheet'
+        ? `ai4cad-change-sheet-${effectiveSheetRecord?.id ?? 'none'}.${ext}`
+        : `ai4cad-deterministic-build.${ext}`;
     const blob = new Blob([exportContent], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `ai4cad-deterministic-build.${ext}`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -250,6 +278,17 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
             >
               <button
                 type="button"
+                onClick={() => setFormat('sheet')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  format === 'sheet'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                改图单
+              </button>
+              <button
+                type="button"
                 onClick={() => setFormat('autolisp')}
                 className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   format === 'autolisp'
@@ -302,6 +341,27 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
               </button>
             </div>
           </div>
+
+          {format === 'sheet' && (
+            <div className="px-4 py-2 border-b border-slate-100 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-500 shrink-0">选择记录：</span>
+              {committedRecords.length === 0 ? (
+                <span className="text-slate-400">（尚无已提交的执行记录）</span>
+              ) : (
+                <select
+                  value={effectiveSheetRecord?.id ?? ''}
+                  onChange={(e) => setSheetRecordId(e.target.value)}
+                  className="px-2 py-1 border border-slate-300 rounded-md bg-white text-slate-700 max-w-[460px]"
+                >
+                  {committedRecords.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.timestamp.slice(11, 19)} {r.mode === 'batch' ? '全量' : '单步'} · {r.summary.slice(0, 26)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
 
           <pre className="p-4 bg-slate-950 text-slate-100 font-mono text-xs leading-relaxed overflow-auto max-h-[520px] tabular-nums">
             <code>{exportContent}</code>
