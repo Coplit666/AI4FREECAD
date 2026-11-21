@@ -1,6 +1,9 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import { fileURLToPath } from 'url';
 import { INITIAL_CAD_MODULES } from './src/core/cadCatalog.ts';
 import { CadModuleDefinition, CadModuleId } from './src/core/cadTypes.ts';
@@ -16,6 +19,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+/** DXF 产物目录（/out 静态下载）；IR 与对账报告同名落盘。 */
+const OUT_DIR = path.join(__dirname, 'out');
+/** ir2dxf 编译子进程超时（ms）。 */
+const EXEC_TIMEOUT_MS = 60000;
 
 const VALID_MODULE_IDS = new Set<string>(INITIAL_CAD_MODULES.map((m) => m.id));
 
@@ -116,6 +123,52 @@ ${catalogPrompt}
 输出要求：只输出一个 JSON 对象，结构为 {"intentSummary": string, "steps": [{"moduleId": string, "rationale": string, "params": object}]}，不要输出任何 JSON 以外的内容。`;
 }
 
+/* ---------- ir2dxf 桥接（M-C）：受控 IR → 真实 DXF 产物 ---------- */
+
+/** Python 解释器：CC_PYTHON 显式指定 > 工作区 .venv（win32/linux 布局探测）。 */
+function resolveBridgePython(): string | null {
+  const override = process.env.CC_PYTHON?.trim();
+  if (override) return override;
+  const winPy = path.resolve(__dirname, '..', '.venv', 'Scripts', 'python.exe');
+  if (fs.existsSync(winPy)) return winPy;
+  const nixPy = path.resolve(__dirname, '..', '.venv', 'bin', 'python');
+  if (fs.existsSync(nixPy)) return nixPy;
+  return null;
+}
+
+interface ExecResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  spawnError?: Error;
+  timedOut?: boolean;
+}
+
+function runIr2dxf(python: string, irPath: string, outPath: string, reportPath: string): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    const child = spawn(python, ['-I', '-m', 'ir2dxf', irPath, '-o', outPath, '--report', reportPath], {
+      windowsHide: true,
+    });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, EXEC_TIMEOUT_MS);
+    child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')));
+    child.stderr.on('data', (c: Buffer) => (stderr += c.toString('utf8')));
+    child.on('error', (err: Error) => {
+      clearTimeout(timer);
+      resolve({ code: null, stdout, stderr, spawnError: err, timedOut });
+    });
+    child.on('close', (code: number | null) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr, timedOut });
+    });
+  });
+}
+
 /** 把上游/网络错误映射为可操作的中文提示。 */
 function llmErrorMessage(err: unknown): { status: number; message: string } {
   if (err instanceof LlmError) {
@@ -141,6 +194,8 @@ function llmErrorMessage(err: unknown): { status: number; message: string } {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  app.use('/out', express.static(OUT_DIR));
 
   app.get('/api/health', (_req, res) => {
     const cfg = readLlmConfig();
@@ -225,6 +280,83 @@ async function startServer() {
       const { status, message } = llmErrorMessage(err);
       console.error('[AI4CAD /api/plan error]', err);
       res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/exec', async (req, res) => {
+    const ir = req.body?.ir;
+    if (
+      !ir ||
+      typeof ir !== 'object' ||
+      !Array.isArray(ir?.layers) ||
+      ir.layers.length === 0 ||
+      !Array.isArray(ir?.entities)
+    ) {
+      res.status(400).json({ error: '缺少受控 IR（{ layers, entities }），请从审计导出页发起编译。' });
+      return;
+    }
+    if (ir.entities.length === 0) {
+      res.status(400).json({ error: '当前图纸无已执行实体，无可编译产物。请先执行计划。' });
+      return;
+    }
+
+    const python = resolveBridgePython();
+    if (!python) {
+      res.status(500).json({
+        error:
+          '未找到 Python 解释器（工作区 .venv）。请先安装 ir2dxf 载体（pip install -e ir2dxf），或用 CC_PYTHON 显式指定解释器。',
+      });
+      return;
+    }
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const base = `cc-${stamp}`;
+    try {
+      await fsp.mkdir(OUT_DIR, { recursive: true });
+      const irPath = path.join(OUT_DIR, `${base}.ir.json`);
+      const dxfPath = path.join(OUT_DIR, `${base}.dxf`);
+      const reportPath = path.join(OUT_DIR, `${base}.report.json`);
+      await fsp.writeFile(irPath, JSON.stringify(ir, null, 2), 'utf8');
+
+      const run = await runIr2dxf(python, irPath, dxfPath, reportPath);
+      if (run.spawnError) {
+        res.status(500).json({ error: `无法启动 ir2dxf 子进程：${run.spawnError.message}` });
+        return;
+      }
+      if (run.timedOut) {
+        res.status(504).json({ error: `ir2dxf 编译超时（${EXEC_TIMEOUT_MS}ms），已终止。` });
+        return;
+      }
+
+      const report = await fsp.readFile(reportPath, 'utf8').then(JSON.parse).catch(() => null);
+
+      if (run.code === 0) {
+        res.json({
+          ok: true,
+          dxfUrl: `/out/${base}.dxf`,
+          reportUrl: `/out/${base}.report.json`,
+          report,
+        });
+        return;
+      }
+      if (run.code === 1) {
+        res.status(422).json({
+          ok: false,
+          error: '确定性对账判红：staging 已删、产物零落盘，报告照留。',
+          report,
+        });
+        return;
+      }
+      const missingModule = run.stderr.includes('No module named') && run.stderr.includes('ir2dxf');
+      res.status(run.code === 2 ? 400 : 500).json({
+        error: missingModule
+          ? 'ir2dxf 载体未安装到该 Python 环境：pip install -e ir2dxf（工作区根目录）。'
+          : `ir2dxf 前置不满足（exit ${run.code}）：${run.stderr.trim().slice(-400) || '详见对账报告'}`,
+        report,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : '未知错误';
+      res.status(500).json({ error: `DXF 编译失败：${message}` });
     }
   });
 

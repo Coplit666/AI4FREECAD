@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Download, RotateCcw } from 'lucide-react';
+import { Check, Copy, Download, FileDown, RotateCcw, ShieldCheck, ShieldX } from 'lucide-react';
 import { CadDocumentState, ExecutionAuditRecord } from '../core/cadTypes';
 import { generateAutoLispScript } from '../core/deterministicEngine';
 
@@ -11,6 +11,26 @@ interface AuditExportViewProps {
 
 type ExportFormat = 'autolisp' | 'json' | 'commands';
 
+interface DxfReport {
+  status?: string;
+  reconcile?: {
+    ir_total?: number;
+    dxf_total?: number;
+    matched?: number;
+    missing?: string[];
+    extra?: string[];
+    notes?: string[];
+  };
+}
+
+interface DxfResult {
+  status: 'idle' | 'busy' | 'ok' | 'red' | 'error';
+  message?: string;
+  dxfUrl?: string;
+  reportUrl?: string;
+  report?: DxfReport | null;
+}
+
 export const AuditExportView: React.FC<AuditExportViewProps> = ({
   doc,
   auditLog,
@@ -18,6 +38,7 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
 }) => {
   const [format, setFormat] = useState<ExportFormat>('autolisp');
   const [copied, setCopied] = useState<boolean>(false);
+  const [dxf, setDxf] = useState<DxfResult>({ status: 'idle' });
 
   const exportContent = useMemo(() => {
     if (format === 'autolisp') {
@@ -67,6 +88,51 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
     link.remove();
     URL.revokeObjectURL(url);
   };
+
+  const handleCompileDxf = async () => {
+    setDxf({ status: 'busy', message: '正在忠实转录 IR 并逐实体回读对账…' });
+    try {
+      const res = await fetch('/api/exec', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ir: {
+            schema: 'ai4cad.deterministic.ir/v1',
+            layers: doc.layers,
+            entities: doc.entities,
+            commandCount: doc.commandLog.length,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 422) {
+          setDxf({
+            status: 'red',
+            message: data?.error || '确定性对账判红：staging 已删、产物零落盘，报告照留。',
+            report: data?.report ?? null,
+          });
+        } else {
+          setDxf({ status: 'error', message: data?.error || 'DXF 编译请求失败。' });
+        }
+        return;
+      }
+      setDxf({
+        status: 'ok',
+        message: '产物对账全绿：逐实体零差异，DXF 已交付。',
+        dxfUrl: data?.dxfUrl,
+        reportUrl: data?.reportUrl,
+        report: data?.report ?? null,
+      });
+    } catch (err: unknown) {
+      setDxf({
+        status: 'error',
+        message: err instanceof Error ? err.message : '无法连接编译服务。',
+      });
+    }
+  };
+
+  const rec = dxf.report?.reconcile;
 
   return (
     <div className="max-w-[1380px] mx-auto px-6 py-6 flex flex-col gap-6">
@@ -214,6 +280,97 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
           <pre className="p-4 bg-slate-950 text-slate-100 font-mono text-xs leading-relaxed overflow-auto max-h-[520px] tabular-nums">
             <code>{exportContent}</code>
           </pre>
+        </section>
+
+        {/* DXF 真产物编译（ir2dxf 载体，M-C） */}
+        <section className="xl:col-span-12 bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="font-display text-sm font-semibold text-slate-900">
+                DXF 真产物编译（ir2dxf 载体）
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600">
+                将当前图纸状态（受控 IR）忠实转录为真实 DXF 文件；落盘前逐实体回读对账，判红即零落盘。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleCompileDxf}
+              disabled={doc.entities.length === 0 || dxf.status === 'busy'}
+              title={doc.entities.length === 0 ? '当前图纸无实体，无可编译产物' : undefined}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              {dxf.status === 'busy' ? '编译中对账中…' : '编译 DXF 产物'}
+            </button>
+          </div>
+
+          <div className="p-4 flex flex-col gap-2">
+            {doc.entities.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                尚无已执行实体。请先在编排控制台通过确定性执行生成几何，再回到本页编译 DXF 产物。
+              </p>
+            ) : dxf.status === 'idle' ? (
+              <p className="text-xs text-slate-500">
+                点击「编译 DXF 产物」启动后端 ir2dxf 载体：IR → ezdxf 忠实转录 → 回读逐实体对账（{doc.entities.length} 实体 / {doc.layers.length} 图层）。
+              </p>
+            ) : dxf.status === 'busy' ? (
+              <p className="text-xs text-slate-600">{dxf.message}</p>
+            ) : dxf.status === 'ok' ? (
+              <div className="flex flex-col gap-2">
+                <div className="px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs flex flex-wrap items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span className="font-semibold">{dxf.message}</span>
+                  <span className="text-emerald-700 tabular-nums">
+                    逐实体匹配 {rec?.matched ?? '—'} / {rec?.ir_total ?? '—'} · missing {rec?.missing?.length ?? 0} · extra {rec?.extra?.length ?? 0}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  {dxf.dxfUrl && (
+                    <a
+                      href={dxf.dxfUrl}
+                      download
+                      className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-md inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      下载 DXF
+                    </a>
+                  )}
+                  {dxf.reportUrl && (
+                    <a
+                      href={dxf.reportUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs font-medium text-blue-600 hover:text-blue-800 underline"
+                    >
+                      查看对账报告（JSON）
+                    </a>
+                  )}
+                </div>
+                {(rec?.notes?.length ?? 0) > 0 && (
+                  <ul className="text-xs text-slate-500 list-disc pl-5">
+                    {rec?.notes?.map((n) => <li key={n}>{n}</li>)}
+                  </ul>
+                )}
+              </div>
+            ) : dxf.status === 'red' ? (
+              <div className="px-3 py-2 rounded-lg border border-red-200 bg-red-50 text-red-800 text-xs flex flex-col gap-1.5">
+                <span className="font-semibold inline-flex items-center gap-1.5">
+                  <ShieldX className="w-4 h-4 text-red-600" />
+                  {dxf.message}
+                </span>
+                {rec && (
+                  <span className="tabular-nums">
+                    逐实体匹配 {rec.matched ?? 0} / {rec.ir_total ?? 0} · missing {rec.missing?.length ?? 0} · extra {rec.extra?.length ?? 0}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs">
+                {dxf.message}
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </div>

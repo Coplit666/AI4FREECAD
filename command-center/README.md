@@ -84,6 +84,9 @@ curl http://localhost:3000/api/health
 
 - **M-A 原型落地** ✅ 本仓库 `command-center/`
 - **M-B 零 AI 可用** ✅ 预设 + 手动编排不依赖 LLM；provider 可插拔
-- **M-C 桥接真实 DXF**：`/api/exec` 调 dxfrt/ezdxf 真出 DXF + 逐实体对账（对接本地 `dxfrt` 载体）
+- **M-C 桥接真实 DXF** ✅ `POST /api/exec` 调后端 `ir2dxf` 载体（工作区 `../ir2dxf/`）：
+  受控 IR → ezdxf 忠实转录 → 回读逐实体对账，**判红即零落盘**（dxfrt 同款交付语义）。
+  产物与报告落 `command-center/out/`（`/out/<name>.dxf` 直接下载）。
+  前置：`.venv` 安装 `pip install -e ir2dxf`（或 `CC_PYTHON` 指定解释器）。
 - **M-D 规则对齐主仓**：6 条规则映射主仓 RuleLoader 口径；审计导出对齐 digest 追溯链
 - **M-E 并入修订闭环**：审计快照 before/after 作为改图单表达形式
