@@ -180,7 +180,9 @@ export async function chatJson(
       model,
       messages,
       temperature: config.temperature,
-      stream: true,
+      // 非流式默认：llama.cpp（LM Studio vulkan 2.67.0 实测）grammar 约束下流式返回空流；
+      // 思考已由模板关闭时非流式秒级返回。需要流式的场景用 LLM_EXTRA_BODY={"stream":true} 覆盖。
+      stream: false,
       ...(config.extraBody ?? {}),
     };
     if (mode === 'json_schema') {

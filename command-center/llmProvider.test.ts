@@ -234,7 +234,7 @@ test('chatJson: SSE 流式响应累积 content（LM Studio 思考模型场景）
     assert.equal(parsed.intentSummary, '完成');
     assert.deepEqual(parsed.steps, []);
     const sent = mock.requests[0].body;
-    assert.equal(sent.stream, true); // 流式请求标记
+    assert.equal(sent.stream, false); // 默认非流式（grammar 约束下流式空流），响应仍按 SSE 兼容解析
   } finally {
     await mock.close();
   }
