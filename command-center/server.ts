@@ -137,6 +137,8 @@ function buildSystemInstruction(
 6. 多个孔用一次 ARRAY_MOUNTING_HOLES（rows×cols+edgeMargin）表达，不要逐个画圆；
    倒圆用 ADD_CORNER_FILLET；中心线用 ADD_CENTERLINES；外廓尺寸用 ADD_LINEAR_DIMENSION。
 7. 严格模仿下方示例的模块顺序与参数风格。
+8. **不要输出 CREATE_LAYER 步骤、不要发明新图层名**——标准图层（CAD_OUTLINE/CAD_HOLES/
+   CAD_SLOTS/CAD_CENTER/CAD_DIM）在执行时自动创建，参数里的 layer 字段只能取这五个值。
 
 可用 CAD 模块列表：
 ${catalogPrompt}
