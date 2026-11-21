@@ -1,0 +1,90 @@
+/**
+ * persistence — 会话持久化（localStorage，fail-safe）。
+ *
+ * 与产品语义的分工：图纸/审计是产品（门禁与指纹管着它们），会话恢复只是 UI 便利——
+ * 所以这里的一切失败（配额、损坏、版本不符）都静默回退到初始状态，绝不阻断。
+ * 键带版本号，结构演进时旧会话自然作废。
+ */
+
+export const SESSION_KEY = 'ai4cad.session.v1';
+const SESSION_VERSION = 1;
+
+export interface KVStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** 可注入存储（测试用内存实现；浏览器默认 localStorage）。 */
+let storeOverride: KVStore | null = null;
+export function setStoreForTests(store: KVStore | null): void {
+  storeOverride = store;
+}
+function store(): KVStore | null {
+  if (storeOverride) return storeOverride;
+  return typeof localStorage !== 'undefined' ? localStorage : null;
+}
+
+export interface PersistedSession {
+  version: number;
+  savedAt: string;
+  prompt: string;
+  intentSummary: string | null;
+  steps: unknown;
+  doc: unknown;
+  auditLog: unknown;
+  rules: unknown;
+  catalog: unknown;
+}
+
+export function saveSession(state: {
+  prompt: string;
+  intentSummary: string | null;
+  steps: unknown;
+  doc: unknown;
+  auditLog: unknown;
+  rules: unknown;
+  catalog: unknown;
+}): void {
+  const s = store();
+  if (!s) return;
+  try {
+    const payload: PersistedSession = {
+      version: SESSION_VERSION,
+      savedAt: new Date().toISOString(),
+      ...state,
+    };
+    s.setItem(SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // 配额满/隐私模式：静默放弃，不打断操作
+  }
+}
+
+export function loadSession(): PersistedSession | null {
+  const s = store();
+  if (!s) return null;
+  let raw: string | null = null;
+  try {
+    raw = s.getItem(SESSION_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as PersistedSession;
+    if (parsed?.version !== SESSION_VERSION || typeof parsed.savedAt !== 'string') return null;
+    return parsed;
+  } catch {
+    return null; // 损坏会话当作不存在
+  }
+}
+
+export function clearSession(): void {
+  const s = store();
+  if (!s) return;
+  try {
+    s.removeItem(SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}

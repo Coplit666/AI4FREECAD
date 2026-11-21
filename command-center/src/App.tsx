@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Eraser,
   Play,
   RotateCcw,
   ShieldCheck,
@@ -36,6 +37,7 @@ import {
   validatePlanDeterministically,
 } from './core/deterministicEngine';
 import { canonical_json, content_sha256 } from './core/digest';
+import { clearSession, loadSession, saveSession } from './core/persistence';
 
 function buildStepsFromPreset(preset: CadPreset): PlanStep[] {
   return preset.steps.map((s, idx) => ({
@@ -82,29 +84,41 @@ function createBootState() {
 
 export default function App() {
   const boot = useMemo(() => createBootState(), []);
+  const saved = useMemo(() => loadSession(), []);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('console');
-  const [catalog, setCatalog] = useState<CadModuleDefinition[]>(INITIAL_CAD_MODULES);
-  const [rules, setRules] = useState<DeterministicRule[]>(INITIAL_DETERMINISTIC_RULES);
+  const [catalog, setCatalog] = useState<CadModuleDefinition[]>(
+    (saved?.catalog as CadModuleDefinition[] | undefined) ?? INITIAL_CAD_MODULES
+  );
+  const [rules, setRules] = useState<DeterministicRule[]>(
+    (saved?.rules as DeterministicRule[] | undefined) ?? INITIAL_DETERMINISTIC_RULES
+  );
 
-  const [prompt, setPrompt] = useState<string>(boot.prompt);
+  const [prompt, setPrompt] = useState<string>(saved?.prompt ?? boot.prompt);
   const [intentSummary, setIntentSummary] = useState<string | null>(
-    '已加载基准方案：伺服电机安装法兰板（全链路受确定性规则门禁保护）'
+    saved?.intentSummary ?? '已加载基准方案：伺服电机安装法兰板（全链路受确定性规则门禁保护）'
   );
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
-  const [steps, setSteps] = useState<PlanStep[]>(boot.steps);
-  const [doc, setDoc] = useState<CadDocumentState>(boot.doc);
-  const [auditLog, setAuditLog] = useState<ExecutionAuditRecord[]>(boot.auditLog);
+  const [steps, setSteps] = useState<PlanStep[]>((saved?.steps as PlanStep[] | undefined) ?? boot.steps);
+  const [doc, setDoc] = useState<CadDocumentState>((saved?.doc as CadDocumentState | undefined) ?? boot.doc);
+  const [auditLog, setAuditLog] = useState<ExecutionAuditRecord[]>(
+    (saved?.auditLog as ExecutionAuditRecord[] | undefined) ?? boot.auditLog
+  );
   const [executionBanner, setExecutionBanner] = useState<{
     tone: 'neutral' | 'success' | 'error';
     text: string;
   } | null>(null);
   const [rulesNote, setRulesNote] = useState<string | null>(null);
 
-  // M-D①：规则登记装载（fail-loud 服务端口径）。装载失败回退冻结快照并明示，不静默。
+  // M-D①：规则登记装载（fail-loud 服务端口径）。持久会话里的规则（含用户手调阈值）
+  // 优先于登记装载——手调被装载覆盖是数据丢失。装载失败回退冻结快照并明示，不静默。
   useEffect(() => {
+    if (saved?.rules) {
+      setRulesNote('已恢复持久会话的规则集（跳过规则登记装载）。');
+      return;
+    }
     let cancelled = false;
     fetch('/api/rules')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
@@ -124,6 +138,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Real-time deterministic validation against current rules & document state
@@ -134,6 +149,17 @@ export default function App() {
 
   // M-D②：执行时生效规则集内容指纹——审计记录与导出共用（产物 → 规则快照追溯链）
   const rulesDigest = useMemo(() => content_sha256(canonical_json(rules)), [rules]);
+
+  // 会话持久化：任一状态变更即存（损坏/配额失败静默，见 persistence.ts）。
+  // 不含瞬态 UI 状态（banner/错误/tab）与视口光标——那些不该跨刷新存在。
+  useEffect(() => {
+    saveSession({ prompt, intentSummary, steps, doc, auditLog, rules, catalog });
+  }, [prompt, intentSummary, steps, doc, auditLog, rules, catalog]);
+
+  const handleResetSession = () => {
+    clearSession();
+    window.location.reload();
+  };
 
   const handleLoadPreset = (preset: CadPreset) => {
     setPrompt(preset.prompt);
@@ -500,6 +526,15 @@ export default function App() {
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   清空画布
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetSession}
+                  title="清空持久会话并恢复初始演示方案（刷新页面）"
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Eraser className="w-3.5 h-3.5" />
+                  重置会话
                 </button>
                 <button
                   type="button"
