@@ -90,10 +90,11 @@ LLM_MODEL=
   multi-GPU [#20052](https://github.com/ggml-org/llama.cpp/issues/20052)、
   Metal [#20342](https://github.com/ggml-org/llama.cpp/issues/20342)。
   "随机塌缩"的机理 = 每次请求的 batch/ubatch 形状不同踩中不同 kernel 路径。
-  缓解（非根治）：CPU 后端最稳（当前 8080 纯 CPU）；GPU 提速可试驱动升级或调大
-  Physical Batch Size（512→1024/4096）；或换非 DeltaNet 模型彻底绕开
-  （qwen3-4b-instruct-2507 等）。MTP 是独立轨道（speculative decoding），
-  GGUF 导出不含 MTP 权重，与塌缩无关。
+  缓解（非根治）：CPU 后端塌缩概率最低（当前 8080 纯 CPU；注意 2026-10 也发现过
+  CPU 后端 garbage bug——CPU 是"概率最低"而非"免疫"）；GPU 提速可试驱动升级或
+  调大 Physical Batch Size（512→1024/4096，[#27237](https://github.com/ggml-org/llama.cpp/issues/27237) 实证）；
+  或换非 DeltaNet 模型彻底绕开（qwen3-4b-instruct-2507 等）。
+  MTP 是独立轨道（speculative decoding），GGUF 导出不含 MTP 权重，与塌缩无关。
 - **架构兜底**：模型级不稳定由确定性门禁兜住——塌缩期产生的垃圾计划被
   规则引擎拦截，零落图（`scripts/plan-gate-check.mts` 可复演）。
 - **流式注意（归因待重验）**：grammar 约束下 `stream:true` 曾观察到 200 空流，
