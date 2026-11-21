@@ -81,11 +81,19 @@ LLM_MODEL=
   `{{- '<think>\n\n</think>\n\n' }}`）；**官方 llama.cpp 路径（推荐）**：按请求传
   `chat_template_kwargs={"enable_thinking":false}`（经 `LLM_EXTRA_BODY`，3.4s/次，
   LM Studio 不支持该参数）。
-- **随机塌缩（归因再更新）**：llama.cpp 对 Qwen3.5（DeltaNet 混合架构 + MTP）支持不成熟。
-  LM Studio 捆绑运行时（vulkan 2.67.0 / 2.80.1）实测均随机退化（乱码 ?×N / grammar 400 /
-  空 content）；**换官方主线构建 b12606（独立 llama-server，纯 CPU）后：10 连发探针 +
-  全尺寸规划请求零塌缩**，全链（NL → 计划 90s → 门禁 → 引擎 → DXF 6/6）闭环。
-  结论修正为"LM Studio 捆绑运行时塌缩，官方新版已可用"——仍建议持续抽样观察。
+- **随机塌缩（归因 2026-11-22 定稿，上游实锤）**：Qwen3.5 = 混合架构（少量全注意力 +
+  大量 **Gated DeltaNet/GDN** 层）；llama.cpp 的 GDN 支持初版合入即回退，其后端 kernel
+  有一串已确认 garbage bug——Vulkan [#21888](https://github.com/ggml-org/llama.cpp/issues/21888)
+  （驱动升级即愈）/[#27237](https://github.com/ggml-org/llama.cpp/issues/27237)
+  （AMD 7900XTX ubatch=512 塌、1024/4096 不塌，以 stale 自动关闭**未真正修复**）；
+  另见 SYCL [#21589](https://github.com/ggml-org/llama.cpp/issues/21589)、
+  multi-GPU [#20052](https://github.com/ggml-org/llama.cpp/issues/20052)、
+  Metal [#20342](https://github.com/ggml-org/llama.cpp/issues/20342)。
+  "随机塌缩"的机理 = 每次请求的 batch/ubatch 形状不同踩中不同 kernel 路径。
+  缓解（非根治）：CPU 后端最稳（当前 8080 纯 CPU）；GPU 提速可试驱动升级或调大
+  Physical Batch Size（512→1024/4096）；或换非 DeltaNet 模型彻底绕开
+  （qwen3-4b-instruct-2507 等）。MTP 是独立轨道（speculative decoding），
+  GGUF 导出不含 MTP 权重，与塌缩无关。
 - **架构兜底**：模型级不稳定由确定性门禁兜住——塌缩期产生的垃圾计划被
   规则引擎拦截，零落图（`scripts/plan-gate-check.mts` 可复演）。
 - **流式注意（归因待重验）**：grammar 约束下 `stream:true` 曾观察到 200 空流，
