@@ -373,6 +373,7 @@ export const INITIAL_DETERMINISTIC_RULES: DeterministicRule[] = [
     enabled: true,
     severity: 'block',
     stringPrefix: 'CAD_',
+    source: 'Command Center 默认门禁（人工登记，无规范条文出处）',
   },
   {
     id: 'RULE_WORKPIECE_BOUNDS',
@@ -387,6 +388,7 @@ export const INITIAL_DETERMINISTIC_RULES: DeterministicRule[] = [
     thresholdMin: 100,
     thresholdMax: 1200,
     thresholdStep: 50,
+    source: 'Command Center 默认门禁（人工登记，阈值随加工台登记值调整）',
   },
   {
     id: 'RULE_MIN_EDGE_CLEARANCE',
@@ -401,6 +403,7 @@ export const INITIAL_DETERMINISTIC_RULES: DeterministicRule[] = [
     thresholdMin: 2,
     thresholdMax: 40,
     thresholdStep: 1,
+    source: 'Command Center 默认门禁（人工登记）',
   },
   {
     id: 'RULE_FILLET_GEOMETRY',
@@ -409,6 +412,7 @@ export const INITIAL_DETERMINISTIC_RULES: DeterministicRule[] = [
     category: '几何安全',
     enabled: true,
     severity: 'block',
+    source: 'Command Center 默认门禁（人工登记，45% 为工艺经验值）',
   },
   {
     id: 'RULE_HOLE_DIAMETER_RANGE',
@@ -423,6 +427,7 @@ export const INITIAL_DETERMINISTIC_RULES: DeterministicRule[] = [
     thresholdMin: 10,
     thresholdMax: 120,
     thresholdStep: 2,
+    source: 'Command Center 默认门禁（人工登记，[2, 60] mm 为常用加工域）',
   },
   {
     id: 'RULE_GRID_SNAP',
@@ -437,6 +442,7 @@ export const INITIAL_DETERMINISTIC_RULES: DeterministicRule[] = [
     thresholdMin: 1,
     thresholdMax: 10,
     thresholdStep: 1,
+    source: 'Command Center 默认门禁（人工登记）',
   },
 ];
 

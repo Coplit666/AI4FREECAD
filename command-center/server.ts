@@ -14,6 +14,7 @@ import {
   readLlmConfig,
   resolveLlmModel,
 } from './llmProvider.ts';
+import { load_rules_dir, RuleFileError } from './src/server/ruleLoader.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -211,6 +212,28 @@ async function startServer() {
     });
   });
 
+  // 规则登记装载（M-D①）：rules/ 目录 YAML → 主仓 RuleLoader 口径（fail-loud）。
+  // 装载失败 = 门禁宁可不开：500 + 具体原因，前端回退冻结快照并明示。
+  app.get('/api/rules', (_req, res) => {
+    try {
+      const rulesDir = process.env.CC_RULES_DIR?.trim() || path.join(__dirname, 'rules');
+      const loaded = load_rules_dir(rulesDir);
+      res.json({
+        ok: true,
+        rules: loaded.rules,
+        files: loaded.files.map((f) => path.basename(f)),
+        treeDigest: loaded.treeDigest,
+        contentDigest: loaded.contentDigest,
+      });
+    } catch (err: unknown) {
+      const message =
+        err instanceof RuleFileError
+          ? err.message
+          : `规则目录不可读：${err instanceof Error ? err.message : String(err)}`;
+      res.status(500).json({ ok: false, error: `规则装载失败（门禁宁可不开）：${message}` });
+    }
+  });
+
   app.post('/api/plan', async (req, res) => {
     try {
       const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
@@ -336,6 +359,7 @@ async function startServer() {
           dxfUrl: `/out/${base}.dxf`,
           reportUrl: `/out/${base}.report.json`,
           report,
+          ir_sha256: (report as { ir?: { sha256?: string } } | null)?.ir?.sha256 ?? null,
         });
         return;
       }

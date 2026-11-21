@@ -54,6 +54,8 @@ export interface DeterministicRule {
   thresholdMax?: number;
   thresholdStep?: number;
   stringPrefix?: string;
+  /** 规则出处登记（主仓口径：severity 词表 + source 溯源） */
+  source?: string;
 }
 
 export type StepExecutionStatus = 'pending' | 'validated' | 'blocked' | 'executed';
@@ -178,6 +180,8 @@ export interface ExecutionAuditRecord {
   status: 'committed' | 'rejected';
   summary: string;
   snapshotBefore: CadDocumentState;
+  /** 执行时生效规则集内容指纹（canonical JSON sha256）——产物 → 规则快照追溯链 */
+  rulesDigest?: string;
 }
 
 export interface CadPreset {
