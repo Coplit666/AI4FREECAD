@@ -96,8 +96,16 @@ export async function resolveLlmModel(config: LlmConfig): Promise<string> {
       `模型自动发现失败（HTTP ${res.status}）。请在 .env.local 显式设置 LLM_MODEL。`
     );
   }
-  const data = (await res.json().catch(() => null)) as { data?: Array<{ id?: string }> } | null;
-  const first = data?.data?.find((m) => typeof m?.id === 'string' && m.id)?.id;
+  // 兼容两种列举格式：OpenAI 的 { data: [{id}] } 与 llama.cpp 原生的 { models: [{id|model|name}] }
+  const data = (await res.json().catch(() => null)) as {
+    data?: Array<{ id?: string }>;
+    models?: Array<{ id?: string; model?: string; name?: string }>;
+  } | null;
+  const candidates: string[] = [
+    ...(data?.data ?? []).map((m) => m?.id ?? ''),
+    ...(data?.models ?? []).map((m) => m?.id ?? m?.model ?? m?.name ?? ''),
+  ].filter((id) => id.length > 0);
+  const first = candidates[0];
   if (!first) {
     throw new LlmError(502, 'discover', '端点未返回任何可用模型。请显式设置 LLM_MODEL。');
   }

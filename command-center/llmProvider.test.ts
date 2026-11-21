@@ -329,6 +329,29 @@ test('resolveLlmModel: /models 无可用模型 → LlmError 带设置指引', as
   }
 });
 
+test('resolveLlmModel: 兼容 llama.cpp 原生 models 格式（id/model/name 回退链）', async () => {
+  const mock = await startMock([
+    {
+      match: (m, p) => m === 'GET' && p === '/v1/models',
+      handle: (req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          models: [
+            { model: 'C:/models/qwen.gguf' },
+            { name: 'fallback-name' },
+          ],
+        }));
+      },
+    },
+  ]);
+  try {
+    const model = await resolveLlmModel(makeConfig(mock.url, ''));
+    assert.equal(model, 'C:/models/qwen.gguf');
+  } finally {
+    await mock.close();
+  }
+});
+
 // ---------- readLlmConfig ----------
 
 test('readLlmConfig: 未设 LLM_BASE_URL 返回 null（零 AI 模式）', () => {

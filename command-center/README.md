@@ -48,8 +48,9 @@ npm run dev                  # http://localhost:3000
 
 | 服务商 | LLM_BASE_URL | LLM_MODEL 示例 | 密钥 |
 |---|---|---|---|
-| **LM Studio（本地）** | `http://localhost:1234/v1` | 留空自动发现已加载模型 | 可空 |
-| **Ollama（本地）** | `http://localhost:11434/v1` | 留空自动发现 | 可空 |
+| **官方 llama.cpp（独立 server，推荐）** | `http://localhost:8080/v1` | 留空自动发现 | 可空 |
+| LM Studio（本地） | `http://localhost:1234/v1` | 留空自动发现已加载模型 | 可空 |
+| Ollama（本地） | `http://localhost:11434/v1` | 留空自动发现 | 可空 |
 | OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` | 必填 |
 | 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | 必填 |
 | DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` | 必填 |
@@ -73,21 +74,25 @@ LLM_API_KEY=
 LLM_MODEL=
 ```
 
-### qwen3.5 实测踩坑记录（2026-11-21，两独立问题）
+### qwen3.5 实测踩坑记录（2026-11-21，两独立问题 + 引擎结论更新）
 
-- **思考关闭（已解决）**：qwen3.5 系思考为模板硬编码，API 开关全无效（上游 bug #1990）。
-  有效做法：My Models → 模型 → Prompt 模板，把末尾 `enable_thinking` if/else 块
-  替换为无条件 `{{- '<think>\n\n</think>\n\n' }}`（本机已改）。
-- **随机塌缩（模型层，无解，换模型）**：llama.cpp 对 Qwen3.5（DeltaNet 混合架构 + MTP）
-  的推理支持尚不成熟——unsloth GGUF 在**任何引擎版本上都会随机退化**（乱码 ?×N /
-  grammar 400 / 空 content，形态随引擎版本而异，塌缩本身不变）。
-  实测 vulkan 2.67.0 与 2.80.1 均出现过；引擎重载/版本切换只改变外观。
-  调配置救不了，正解是换非思考稳定模型（如 `qwen3-4b-instruct-2507`）。
+- **思考关闭（两条路均验证）**：qwen3.5 系思考为模板硬编码，LM Studio 的 API 开关全无效
+  （上游 bug #1990）。LM Studio 路径：改模型 Prompt 模板（末尾 if/else 块替换为无条件
+  `{{- '<think>\n\n</think>\n\n' }}`）；**官方 llama.cpp 路径（推荐）**：按请求传
+  `chat_template_kwargs={"enable_thinking":false}`（经 `LLM_EXTRA_BODY`，3.4s/次，
+  LM Studio 不支持该参数）。
+- **随机塌缩（归因再更新）**：llama.cpp 对 Qwen3.5（DeltaNet 混合架构 + MTP）支持不成熟。
+  LM Studio 捆绑运行时（vulkan 2.67.0 / 2.80.1）实测均随机退化（乱码 ?×N / grammar 400 /
+  空 content）；**换官方主线构建 b12606（独立 llama-server，纯 CPU）后：10 连发探针 +
+  全尺寸规划请求零塌缩**，全链（NL → 计划 90s → 门禁 → 引擎 → DXF 6/6）闭环。
+  结论修正为"LM Studio 捆绑运行时塌缩，官方新版已可用"——仍建议持续抽样观察。
 - **架构兜底**：模型级不稳定由确定性门禁兜住——塌缩期产生的垃圾计划被
   规则引擎拦截，零落图（`scripts/plan-gate-check.mts` 可复演）。
 - **流式注意（归因待重验）**：grammar 约束下 `stream:true` 曾观察到 200 空流，
   provider 已默认非流式；该现象当时处于塌缩期，未必是独立 bug。
   需要流式时 `LLM_EXTRA_BODY={"stream":true}`。
+- **/v1/models 兼容**：provider 自动发现同时支持 OpenAI `data` 格式与
+  llama.cpp 原生 `models` 格式（id/model/name 回退链）。
 
 ## 验证
 
