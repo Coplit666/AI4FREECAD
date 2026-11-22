@@ -291,4 +291,49 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     expect: [plate(180, 120), fillet(8), centerlines(), dimV()],
     note: '防误触发回归："四角"归倒圆所有（句内无孔名词），不得启发 2×2 孔阵',
   },
+
+  // ===== B4 桶：多槽 matchAll + 量词 + 标注句式变体 + 编辑意图负例 =====
+  {
+    id: 'B4-01',
+    category: 'combo',
+    prompt: '设计一块 300x180mm 底板，开 90x14mm 的水平腰形槽，再开一个 50x10 的垂直调节槽，生成中心线。',
+    expect: [plate(300, 180), slot(90, 14, 'horizontal'), slot(50, 10, 'vertical'), centerlines()],
+    note: '双槽 matchAll + "再开一个"量词（旧实现动词后量词不识别且只取首槽）',
+  },
+  {
+    id: 'B4-02',
+    category: 'variant',
+    prompt: '设计一块 260x160mm 基板，在 X=+40 处开 80x12mm 的水平腰形槽，生成中心线。',
+    expect: [plate(260, 160), slot(80, 12, 'horizontal', 40, 0), centerlines()],
+    note: '槽的前置坐标偏移（回归存档：动词前 24 字符窗口内取 X=+40）',
+  },
+  {
+    id: 'B4-03',
+    category: 'variant',
+    prompt: '设计一块 320x220mm 的控制基板，四角倒圆 R10，标注水平外廓和垂直高度。',
+    expect: [plate(320, 220), fillet(10), dimV(), dimH()],
+    note: '"标注水平外廓和垂直高度"动词前置句式（无"标注"后缀）',
+  },
+  {
+    id: 'B4-04',
+    category: 'combo',
+    prompt:
+      '设计一块 320x220mm 基板，中心开 Ø45mm 主轴孔，四角 3x3 布置 Ø8mm 安装孔（边距 18mm），开一条 90x14mm 的水平腰形槽，生成中心线。',
+    expect: [plate(320, 220), bore(45), holeArray(8, 18, 3, 3), slot(90, 14, 'horizontal'), centerlines()],
+    note: '"开一条"量词 + 3x3 大阵列组合',
+  },
+  {
+    id: 'B4-05',
+    category: 'negative',
+    prompt: '把 200x140 基板的宽度改成 240，生成中心线。',
+    expect: null,
+    note: '编辑意图（改成）→ 骨架只管创建请求，fail-closed 回退 LLM',
+  },
+  {
+    id: 'B4-06',
+    category: 'negative',
+    prompt: '删除中心孔和槽。',
+    expect: null,
+    note: '删除意图 → 回退 LLM（即使含受控名词也绝不创建）',
+  },
 ];

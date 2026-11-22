@@ -15,9 +15,12 @@
  *    倒圆：  "四角倒圆 R8" / "倒圆角 R8"
  *    主孔：  "中心 Y=+10 处开 Ø28mm 镜头过孔" / "中心开 Ø40mm 定位孔"
  *    孔阵：  "四角 2x2 布置 Ø6mm 安装孔（边距 15mm）"
- *    槽：    "开 90x14mm 的水平腰形槽"（含 X/Y 偏移）
+ *    槽：    "开 90x14mm 的水平腰形槽"（含 X/Y 偏移；多槽 matchAll，动词后允许
+ *            "一个/一条/一道"量词）
  *    中心线： "生成中心线"
- *    标注：  "水平外廓标注" / "垂直高度标注"（两者都提→两条）
+ *    标注：  "水平外廓标注" / "垂直高度标注" / "标注水平外廓和垂直高度"（两者都提→两条）
+ *
+ *  编辑/删除类请求（"改成 240"/"删除中心孔"）不做骨架创建——fail-closed 回退 LLM。
  *
  *  产出模块顺序固定：基板→倒圆→主孔→孔阵→槽→中心线→标注（与规则门禁同构）。
  *  纯函数，node:test 可单测。
@@ -36,7 +39,11 @@ export interface SkeletonPlan {
 }
 
 /** 骨架未命中（回退 LLM）的原因枚举——G3 观测埋点用 */
-export type SkeletonMissReason = 'empty-prompt' | 'no-dimension-pair' | 'no-base-anchor';
+export type SkeletonMissReason = 'empty-prompt' | 'edit-intent' | 'no-dimension-pair' | 'no-base-anchor';
+
+/** 编辑/删除类请求不做骨架创建（fail-closed 交给 LLM 兜底如实作答） */
+const EDIT_INTENT_RE =
+  /改成|改为|(?:修改|调整|变更)\s*(?:基板|尺寸|参数|宽度|高度|孔径|半径|边距|偏移|图层)|(?:删除|去掉|移除)\s*(?:基板|中心孔|主孔|孔阵|安装孔|螺纹孔|螺丝孔|槽|倒圆|圆角|中心线|标注)/;
 
 export interface SkeletonParseResult {
   plan: SkeletonPlan | null;
@@ -101,6 +108,13 @@ export function parseSkeletonPlan(prompt: string): SkeletonPlan | null {
 export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult {
   const text = prompt.trim();
   if (!text) return { plan: null, miss: { reason: 'empty-prompt' } };
+
+  if (EDIT_INTENT_RE.test(text)) {
+    return {
+      plan: null,
+      miss: { reason: 'edit-intent', detail: '编辑/删除类请求不做骨架创建，回退 LLM 如实作答' },
+    };
+  }
 
   const pairs = extractPairs(text);
   if (pairs.length === 0) {
@@ -187,25 +201,26 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     }
   }
 
-  // 腰形槽：动词 + L×W + 可选方向与偏移
+  // 腰形槽：动词（可带"一个/一条/一道"量词）+ L×W + 可选方向与偏移，matchAll 按文本序
   const slotRe = new RegExp(
-    `(?:开|切削|铣|加工)\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(水平|垂直)?\\s*(?:腰形|定位|调节)?槽`
+    `(?:开|切削|铣|加工)\\s*(?:一个|一条|一道)?\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(水平|垂直)?\\s*(?:腰形|定位|调节)?槽`,
+    'g'
   );
-  const slotM = slotRe.exec(text);
-  let slotSpec: { length: number; width: number; orientation: 'horizontal' | 'vertical'; ox: number; oy: number } | null =
-    null;
-  if (slotM) {
+  const slots: Array<{ length: number; width: number; orientation: 'horizontal' | 'vertical'; ox: number; oy: number }> =
+    [];
+  let slotM: RegExpExecArray | null;
+  while ((slotM = slotRe.exec(text)) !== null) {
     const length = Number(slotM[1]);
     const width = Number(slotM[2]);
     const orientation = slotM[3] === '垂直' ? 'vertical' : 'horizontal';
     const window = text.slice(Math.max(0, slotM.index - 24), slotM.index + slotM[0].length);
-    slotSpec = {
+    slots.push({
       length,
       width,
       orientation,
       ox: axisOffset(window, 'X'),
       oy: axisOffset(window, 'Y'),
-    };
+    });
     claimInside(slotM.index, slotM.index + slotM[0].length);
   }
 
@@ -265,8 +280,7 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     parts.push(`孔阵 ${rows}×${cols} Ø${dia}（边距 ${margin}）`);
   }
 
-  if (slotSpec) {
-    const { length, width, orientation, ox, oy } = slotSpec;
+  for (const { length, width, orientation, ox, oy } of slots) {
     steps.push({
       moduleId: 'CUT_KEYWAY_SLOT',
       rationale: `切削 ${length}×${width}mm ${orientation === 'horizontal' ? '水平' : '垂直'}腰形槽 @ (${ox}, ${oy})（确定性解析）`,
@@ -287,9 +301,9 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     parts.push('中心线');
   }
 
-  // 尺寸标注（水平/垂直可并存）
-  const wantVertical = /垂直(?:高度)?标注|高度标注|总高标注/.test(text);
-  const wantHorizontal = /水平(?:外廓)?标注|外廓标注|总长标注|宽度标注/.test(text);
+  // 尺寸标注（水平/垂直可并存；"标注水平外廓和垂直高度"式动词前置句也认）
+  const wantVertical = /垂直(?:高度)?标注|高度标注|总高标注|标注[^。；，]{0,10}垂直/.test(text);
+  const wantHorizontal = /水平(?:外廓)?标注|外廓标注|总长标注|宽度标注|标注[^。；，]{0,10}水平/.test(text);
   if (wantVertical) {
     steps.push({
       moduleId: 'ADD_LINEAR_DIMENSION',
