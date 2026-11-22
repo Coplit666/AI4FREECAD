@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -64,6 +64,19 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
   onAddModule,
 }) => {
   const [selectedAddModule, setSelectedAddModule] = useState<CadModuleId>('DRAW_BASE_PLATE');
+
+  // F3 重复步检测：与更早步骤的模块+参数完全一致 → 幻觉标记（badge 由步骤卡片渲染）
+  const duplicateOf = useMemo(() => {
+    const m = new Map<string, number>();
+    const firstByKey = new Map<string, number>();
+    steps.forEach((s, i) => {
+      const k = `${s.moduleId}::${JSON.stringify(s.params)}`;
+      const first = firstByKey.get(k);
+      if (first === undefined) firstByKey.set(k, i);
+      else m.set(s.stepId, first);
+    });
+    return m;
+  }, [steps]);
 
   const getModuleDef = (moduleId: CadModuleId) =>
     catalog.find((m) => m.id === moduleId);
@@ -242,6 +255,14 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
                           <span className="font-mono text-[11px] text-slate-500">
                             {step.moduleId}
                           </span>
+                          {duplicateOf.get(step.stepId) !== undefined && (
+                            <span
+                              className="font-mono text-[10px] font-semibold text-amber-700 bg-amber-100 border border-amber-300 rounded px-1 py-px whitespace-nowrap"
+                              title="与先前步骤的模块与参数完全一致——多为模型幻觉输出，建议直接删除"
+                            >
+                              与第 {(duplicateOf.get(step.stepId) ?? 0) + 1} 步重复
+                            </span>
+                          )}
                         </div>
                         <p className="mt-0.5 text-xs text-slate-600 leading-snug">
                           {step.rationale}
