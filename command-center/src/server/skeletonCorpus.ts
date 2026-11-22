@@ -166,4 +166,48 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     expect: null,
     note: '尺寸低于引擎门禁下限（20mm）→ 不当基板，回退 LLM',
   },
+
+  // ===== B1 桶：尺寸句式 / 单位变体 / 基板锚点扫描 =====
+  {
+    id: 'B1-01',
+    category: 'variant',
+    prompt: '设计一块长 180 宽 120 的基板，生成中心线。',
+    expect: [plate(180, 120), centerlines()],
+    note: '"长 N 宽 M" 句式直出（无 N×M 连写）',
+  },
+  {
+    id: 'B1-02',
+    category: 'variant',
+    prompt: '设计一块 180mm x 120mm 的基板，四角倒圆 R8。',
+    expect: [plate(180, 120), fillet(8)],
+    note: '尺寸对之间携带单位："180mm x 120mm"',
+  },
+  {
+    id: 'B1-03',
+    category: 'variant',
+    prompt: '设计一块 180 毫米×120 毫米 的底板，生成水平外廓标注。',
+    expect: [plate(180, 120), dimH()],
+    note: '毫米单位 + × 符号 + 空格变体',
+  },
+  {
+    id: 'B1-04',
+    category: 'variant',
+    prompt: '设计一块长 240mm、宽 160mm 的面板，中心开 Ø25mm 定位孔。',
+    expect: [plate(240, 160), bore(25)],
+    note: '长/宽句式 + mm + 中文顿号分隔',
+  },
+  {
+    id: 'B1-05',
+    category: 'variant',
+    prompt: '四角 2x2 布置 Ø6mm 安装孔（边距 15mm）的 180x120 基板，生成中心线。',
+    expect: [plate(180, 120), holeArray(6, 15, 2, 2), centerlines()],
+    note: '孔阵尺寸对打头：基板锚点改为"首个 ≥20×20 且未被特征占用"的扫描（修复 2×2 打头整单判死）',
+  },
+  {
+    id: 'B1-06',
+    category: 'omission',
+    prompt: '外形尺寸 240×160 的面板，四角倒圆 R10，生成中心线和垂直高度标注。',
+    expect: [plate(240, 160), fillet(10), centerlines(), dimV()],
+    note: '"外形尺寸"引导的尺寸对',
+  },
 ];

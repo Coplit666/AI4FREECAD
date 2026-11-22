@@ -1,12 +1,17 @@
-/** skeletonParser —— F4 确定性骨架解析器（M-F 终极路径）。
+/** skeletonParser —— F4 确定性骨架解析器（M-F 终极路径）+ M-G 骨架泛化。
  *
  *  背景：qwen3.5-9b（Q4）对"自然语言→受控模块映射"随机退化，三次独立实测确认
  *  模型侧天花板（少样本/提示强化/best-of-N 均无法达标）。本解析器用正则槽位抽取
  *  把常见机械模板需求**确定性直出**为受控计划——零塌缩、零幻觉、零 LLM 调用；
  *  解析不出基板锚点的自由文本回退 LLM 路径（best-of-N + 门禁）。
  *
+ *  M-G/G1 起行为规格由黄金语料库钉住（`skeletonCorpus.ts`，逐条 node:test 回归），
+ *  泛化按桶推进：B1 尺寸句式/单位变体/基板锚点扫描 → B2 倒圆主孔变体 →
+ *  B3 "四角"启发 → B4 多槽量词。
+ *
  *  覆盖模板（与 README 预设同族）：
- *    基板：  "设计一块 180x120mm 的…基板"（首个 N×M 尺寸对）
+ *    基板：  "设计一块 180x120mm 的…基板" / "180mm x 120mm" / "长 180 宽 120"
+ *            （首个 ≥20×20 且未被特征占用的尺寸对；孔阵 2×2 打头不再误判）
  *    倒圆：  "四角倒圆 R8" / "倒圆角 R8"
  *    主孔：  "中心 Y=+10 处开 Ø28mm 镜头过孔" / "中心开 Ø40mm 定位孔"
  *    孔阵：  "四角 2x2 布置 Ø6mm 安装孔（边距 15mm）"
@@ -30,8 +35,19 @@ export interface SkeletonPlan {
   steps: SkeletonStep[];
 }
 
+/** 骨架未命中（回退 LLM）的原因枚举——G3 观测埋点用 */
+export type SkeletonMissReason = 'empty-prompt' | 'no-dimension-pair' | 'no-base-anchor';
+
+export interface SkeletonParseResult {
+  plan: SkeletonPlan | null;
+  /** plan 为 null 时的回退原因与细节 */
+  miss?: { reason: SkeletonMissReason; detail?: string };
+}
+
 const NUM = String.raw`\d+(?:\.\d+)?`;
 const DIA = String.raw`(?:Ø|φ|Φ|直径)\s*`;
+/** 数字与分隔符之间允许省略/携带的单位（"180mm x 120mm"、"180 毫米×120 毫米"） */
+const UNIT = String.raw`(?:\s*(?:mm|毫米))?`;
 
 function firstNum(text: string, re: RegExp): number | null {
   const m = re.exec(text);
@@ -47,28 +63,122 @@ function axisOffset(text: string, axis: 'X' | 'Y'): number {
   return m[1] === '-' ? -v : v;
 }
 
-/** 抽取全部 N×M 尺寸对（含位置），供基板/孔阵/槽消歧 */
-function extractPairs(text: string): Array<{ w: number; h: number; index: number }> {
-  const out: Array<{ w: number; h: number; index: number }> = [];
-  const re = new RegExp(`(${NUM})\\s*[x×X]\\s*(${NUM})`, 'g');
+interface PairCandidate {
+  w: number;
+  h: number;
+  index: number;
+}
+
+/** 抽取全部尺寸对候选：N×M 连写（含可选 mm/毫米 单位）+ "长 N 宽 M" 句式，按文中位置排序 */
+function extractPairs(text: string): PairCandidate[] {
+  const out: PairCandidate[] = [];
+  const xy = new RegExp(`(${NUM})\\s*${UNIT}\\s*[x×X]\\s*(${NUM})`, 'g');
   let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
+  while ((m = xy.exec(text)) !== null) {
     out.push({ w: Number(m[1]), h: Number(m[2]), index: m.index });
   }
+  const lw = new RegExp(
+    `长(?:度)?\\s*(${NUM})\\s*${UNIT}\\s*[，,、]?\\s*宽(?:度)?\\s*(${NUM})`,
+    'g'
+  );
+  while ((m = lw.exec(text)) !== null) {
+    out.push({ w: Number(m[1]), h: Number(m[2]), index: m.index });
+  }
+  out.sort((a, b) => a.index - b.index);
   return out;
 }
 
+/** 判定尺寸对能否作基板锚点（引擎/门禁下限 20mm） */
+function isPlausibleBase(p: PairCandidate): boolean {
+  return p.w >= 20 && p.h >= 20;
+}
+
 export function parseSkeletonPlan(prompt: string): SkeletonPlan | null {
+  return parseSkeletonWithDiagnosis(prompt).plan;
+}
+
+export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult {
   const text = prompt.trim();
-  if (!text) return null;
+  if (!text) return { plan: null, miss: { reason: 'empty-prompt' } };
 
   const pairs = extractPairs(text);
-  if (pairs.length === 0) return null; // 无任何尺寸 → 骨架锚点缺失，回退 LLM
+  if (pairs.length === 0) {
+    return { plan: null, miss: { reason: 'no-dimension-pair', detail: '未找到任何尺寸对（N×M 连写或"长 N 宽 M"）' } };
+  }
 
-  // 基板 = 首个 N×M（用户习惯先报基板尺寸）
-  const base = pairs[0];
-  if (!(base.w >= 20 && base.h >= 20)) return null; // 小于门禁下限的尺寸对不当基板
+  // 特征占用的尺寸对（孔阵 N×M、槽 L×W 等）不当基板锚点
+  const claimed = new Set<number>();
+  const claimInside = (start: number, end: number) => {
+    pairs.forEach((p, i) => {
+      if (p.index >= start && p.index < end) claimed.add(i);
+    });
+  };
 
+  // ---- 特征抽取（先于基板选择）----
+
+  // 倒圆
+  const fillet = firstNum(text, new RegExp(`(?:倒圆|圆角)\\s*R\\s*(${NUM})`));
+
+  // 主孔（中心孔）：关键词"中心…开 Ød …孔"，含可选 X/Y 偏移
+  const boreRe = new RegExp(
+    `中心[^。；，]*?(?:开|钻|加工)\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?[^，。；]*?(?:孔|过孔)`
+  );
+  const boreM = boreRe.exec(text);
+  const boreDia = boreM ? Number(boreM[1]) : null;
+
+  // 孔阵：N×M 邻接 Ød 安装孔；边距取"边距 m"
+  const arrayRe = new RegExp(
+    `(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:布置|排列|阵列|均布)?\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(?:安装孔|螺栓孔|固定孔|锁紧孔|孔)`
+  );
+  const arrayM = arrayRe.exec(text);
+  let arraySpec: { rows: number; cols: number; dia: number; margin: number } | null = null;
+  if (arrayM) {
+    const rows = Number(arrayM[1]);
+    const cols = Number(arrayM[2]);
+    const dia = Number(arrayM[3]);
+    const margin = firstNum(text.slice(arrayM.index), /边距\s*(\d+(?:\.\d+)?)/) ?? Math.ceil(dia / 2 + 8);
+    if (rows >= 1 && cols >= 1 && rows <= 8 && cols <= 8) {
+      arraySpec = { rows, cols, dia, margin };
+      claimInside(arrayM.index, arrayM.index + arrayM[0].length);
+    }
+  }
+
+  // 腰形槽：动词 + L×W + 可选方向与偏移
+  const slotRe = new RegExp(
+    `(?:开|切削|铣|加工)\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(水平|垂直)?\\s*(?:腰形|定位|调节)?槽`
+  );
+  const slotM = slotRe.exec(text);
+  let slotSpec: { length: number; width: number; orientation: 'horizontal' | 'vertical'; ox: number; oy: number } | null =
+    null;
+  if (slotM) {
+    const length = Number(slotM[1]);
+    const width = Number(slotM[2]);
+    const orientation = slotM[3] === '垂直' ? 'vertical' : 'horizontal';
+    const window = text.slice(Math.max(0, slotM.index - 24), slotM.index + slotM[0].length);
+    slotSpec = {
+      length,
+      width,
+      orientation,
+      ox: axisOffset(window, 'X'),
+      oy: axisOffset(window, 'Y'),
+    };
+    claimInside(slotM.index, slotM.index + slotM[0].length);
+  }
+
+  // ---- 基板锚点：首个未被特征占用且 ≥20×20 的尺寸对 ----
+  const baseIndex = pairs.findIndex((p, i) => !claimed.has(i) && isPlausibleBase(p));
+  if (baseIndex < 0) {
+    return {
+      plan: null,
+      miss: {
+        reason: 'no-base-anchor',
+        detail: `${pairs.length} 个尺寸对均不可作基板（被特征占用或低于 20mm 下限）`,
+      },
+    };
+  }
+  const base = pairs[baseIndex];
+
+  // ---- 组装（模块顺序固定：基板→倒圆→主孔→孔阵→槽→中心线→标注）----
   const steps: SkeletonStep[] = [];
   const parts: string[] = [];
 
@@ -80,8 +190,6 @@ export function parseSkeletonPlan(prompt: string): SkeletonPlan | null {
   });
   parts.push(`基板 ${base.w}×${base.h}mm`);
 
-  // 倒圆
-  const fillet = firstNum(text, new RegExp(`(?:倒圆|圆角)\\s*R\\s*(${NUM})`));
   if (fillet !== null) {
     steps.push({
       moduleId: 'ADD_CORNER_FILLET',
@@ -92,11 +200,6 @@ export function parseSkeletonPlan(prompt: string): SkeletonPlan | null {
     parts.push(`倒圆 R${fillet}`);
   }
 
-  // 主孔（中心孔）：关键词"中心…开 Ød …孔"，含可选 X/Y 偏移
-  const boreRe = new RegExp(
-    `中心[^。；，]*?(?:开|钻|加工)\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?[^，。；]*?(?:孔|过孔)`
-  );
-  const boreDia = firstNum(text, boreRe);
   if (boreDia !== null) {
     const ox = axisOffset(text, 'X');
     const oy = axisOffset(text, 'Y');
@@ -109,39 +212,19 @@ export function parseSkeletonPlan(prompt: string): SkeletonPlan | null {
     parts.push(`主孔 Ø${boreDia} @ (${ox}, ${oy})`);
   }
 
-  // 孔阵：N×M（第二个及以后的尺寸对）邻接 Ød 安装孔；边距取"边距 m"
-  const arrayRe = new RegExp(
-    `(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:布置|排列|阵列|均布)?\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(?:安装孔|螺栓孔|固定孔|锁紧孔|孔)`
-  );
-  const arrayM = arrayRe.exec(text);
-  if (arrayM) {
-    const rows = Number(arrayM[1]);
-    const cols = Number(arrayM[2]);
-    const dia = Number(arrayM[3]);
-    const margin = firstNum(text.slice(arrayM.index), /边距\s*(\d+(?:\.\d+)?)/) ?? Math.ceil(dia / 2 + 8);
-    if (rows >= 1 && cols >= 1 && rows <= 8 && cols <= 8) {
-      steps.push({
-        moduleId: 'ARRAY_MOUNTING_HOLES',
-        rationale: `${rows}×${cols} 阵列布置 Ø${dia}mm 安装孔，孔心边距 ${margin}mm（确定性解析）`,
-        enabled: true,
-        params: { diameter: dia, edgeMargin: margin, rows, cols, layer: 'CAD_HOLES' },
-      });
-      parts.push(`孔阵 ${rows}×${cols} Ø${dia}（边距 ${margin}）`);
-    }
+  if (arraySpec) {
+    const { rows, cols, dia, margin } = arraySpec;
+    steps.push({
+      moduleId: 'ARRAY_MOUNTING_HOLES',
+      rationale: `${rows}×${cols} 阵列布置 Ø${dia}mm 安装孔，孔心边距 ${margin}mm（确定性解析）`,
+      enabled: true,
+      params: { diameter: dia, edgeMargin: margin, rows, cols, layer: 'CAD_HOLES' },
+    });
+    parts.push(`孔阵 ${rows}×${cols} Ø${dia}（边距 ${margin}）`);
   }
 
-  // 腰形槽：动词 + L×W + 可选方向与偏移
-  const slotRe = new RegExp(
-    `(?:开|切削|铣|加工)\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(水平|垂直)?\\s*(?:腰形|定位|调节)?槽`
-  );
-  const slotM = slotRe.exec(text);
-  if (slotM) {
-    const length = Number(slotM[1]);
-    const width = Number(slotM[2]);
-    const orientation = slotM[3] === '垂直' ? 'vertical' : 'horizontal';
-    const window = text.slice(Math.max(0, slotM.index - 24), slotM.index + slotM[0].length);
-    const ox = axisOffset(window, 'X');
-    const oy = axisOffset(window, 'Y');
+  if (slotSpec) {
+    const { length, width, orientation, ox, oy } = slotSpec;
     steps.push({
       moduleId: 'CUT_KEYWAY_SLOT',
       rationale: `切削 ${length}×${width}mm ${orientation === 'horizontal' ? '水平' : '垂直'}腰形槽 @ (${ox}, ${oy})（确定性解析）`,
@@ -184,13 +267,10 @@ export function parseSkeletonPlan(prompt: string): SkeletonPlan | null {
     parts.push('水平标注');
   }
 
-  if (steps.length <= 1) {
-    // 只有基板却没有任何特征/标注，且原文明显是完整需求时——仍交付基板计划
-    //（单步"画块板"是合法需求）；不视为解析失败。
-  }
-
   return {
-    intentSummary: `确定性解析（零 LLM 调用）：${parts.join('，') || `基板 ${base.w}×${base.h}mm`}`,
-    steps,
+    plan: {
+      intentSummary: `确定性解析（零 LLM 调用）：${parts.join('，') || `基板 ${base.w}×${base.h}mm`}`,
+      steps,
+    },
   };
 }
