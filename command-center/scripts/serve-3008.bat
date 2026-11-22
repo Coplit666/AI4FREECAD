@@ -1,6 +1,7 @@
 @echo off
-rem AI4CAD Command Center 开发服务器启动器（独立控制台，脱离会话生命周期）
-rem 用法：双击本文件，或 cmd /c start "" "<本文件路径>"
+rem AI4CAD Command Center dev server launcher (detached console, port 3008)
+rem NOTE: keep this file ASCII-only (UTF-8 comments break cmd under GBK).
+rem Usage: cmd /c start "" "<this file>"  (runs in its own console window)
 cd /d D:\AI4freeCAD\command-center
 set PORT=3008
 echo [AI4CAD] dev server starting on http://localhost:3008 ...
