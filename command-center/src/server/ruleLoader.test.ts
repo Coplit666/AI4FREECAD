@@ -69,13 +69,13 @@ test('parse_rules: severity 词表与 check 空转拒载', () => {
 });
 
 test('rule_files / load_rules_dir: 目录口径与树指纹', () => {
-  assert.throws(() => rule_files(path.join(RULES_DIR, 'mechanical-console.yaml')), /期望规则\*\*目录\*\*/);
+  assert.throws(() => rule_files(path.join(RULES_DIR, 'wastewater-process.yaml')), /期望规则\*\*目录\*\*/);
   assert.throws(() => rule_files(path.join(RULES_DIR, '__nope__')), /规则目录不存在/);
 
   const loaded = load_rules_dir(RULES_DIR);
   assert.equal(loaded.files.length, 1);
-  assert.equal(loaded.yamlRules.length, 6);
-  assert.equal(loaded.rules.length, 6);
+  assert.equal(loaded.yamlRules.length, 5);
+  assert.equal(loaded.rules.length, 5);
   assert.match(loaded.treeDigest, /^[0-9a-f]{16}$/);
   assert.match(loaded.contentDigest, /^[0-9a-f]{64}$/);
 
@@ -100,10 +100,10 @@ test('一致性闸门：rules YAML 映射结果与 INITIAL_DETERMINISTIC_RULES �
 });
 
 test('兑现判据：文件头部声明数 = 实际条数', () => {
-  const text = fs.readFileSync(path.join(RULES_DIR, 'mechanical-console.yaml'), 'utf8');
+  const text = fs.readFileSync(path.join(RULES_DIR, 'wastewater-process.yaml'), 'utf8');
   const declared = declared_compiled(text);
   assert.ok(declared !== null, '头部缺 条文 N → 编译 M 兑现声明');
-  assert.equal(declared, 6);
+  assert.equal(declared, 5);
 });
 
 test('severity 映射：ERROR→block，WARNING→warn（明示降级）', () => {
@@ -111,7 +111,7 @@ test('severity 映射：ERROR→block，WARNING→warn（明示降级）', () =>
   const byEngine = new Map(loaded.rules.map((r) => [r.id, r]));
   assert.equal(byEngine.get('RULE_LAYER_CONVENTION')?.severity, 'block');
   assert.equal(byEngine.get('RULE_GRID_SNAP')?.severity, 'warn');
-  const gridYaml = loaded.yamlRules.find((r) => r.id === 'MECH.SNAP.001') as YamlRule;
+  const gridYaml = loaded.yamlRules.find((r) => r.id === 'ENV.SNAP.001') as YamlRule;
   assert.equal(gridYaml.severity, 'WARNING');
   assert.equal(to_deterministic_rule(gridYaml).severity, 'warn');
 });
@@ -124,60 +124,85 @@ function yamlChecks(loaded: ReturnType<typeof load_rules_dir>, engineId: string)
   return { y, rule };
 }
 
-test('口径互证：包络上限（MECH.BOUNDS.001）双评估器同裁决', () => {
+test('口径互证：构筑物包络上限（ENV.TANK.001）双评估器同裁决', () => {
   const loaded = load_rules_dir(RULES_DIR);
   const { y, rule } = yamlChecks(loaded, 'RULE_WORKPIECE_BOUNDS');
 
   const engineVerdict = (w: number, h: number) => {
     const step = {
-      stepId: 's', moduleId: 'DRAW_BASE_PLATE' as const, rationale: '', enabled: true,
-      params: { width: w, height: h, layer: 'CAD_OUTLINE' }, status: 'pending' as const,
+      stepId: 's', moduleId: 'DRAW_PROCESS_TANK' as const, rationale: '', enabled: true,
+      params: { width: w, height: h, label: '调节池', labelHeight: 300, layer: 'CAD_TANK' }, status: 'pending' as const,
     };
     const res = validateStepAgainstContext(step, null, [rule]);
     return res.results.some((c) => c.ruleId === 'RULE_WORKPIECE_BOUNDS' && c.severity === 'block');
   };
   const yamlVerdict = (w: number, h: number) => {
-    const props = { module: 'DRAW_BASE_PLATE', width: w, height: h };
+    const props = { module: 'DRAW_PROCESS_TANK', width: w, height: h };
     return y.checks.some((c) => !evaluate_expr(c, props)); // 任一 check 不过 = 违规
   };
 
-  for (const [w, h] of [[200, 140], [800, 800], [900, 140], [200, 801]] as Array<[number, number]>) {
+  for (const [w, h] of [[6000, 4000], [100000, 100000], [110000, 4000], [6000, 110000]] as Array<[number, number]>) {
     assert.equal(engineVerdict(w, h), yamlVerdict(w, h), `${w}x${h} 双评估器裁决不一致`);
   }
 });
 
-test('口径互证：孔径加工域（MECH.HOLE.001）双评估器同裁决', () => {
+test('口径互证：注释文本校验（ENV.TEXT.001）双评估器同裁决', () => {
   const loaded = load_rules_dir(RULES_DIR);
-  const { y, rule } = yamlChecks(loaded, 'RULE_HOLE_DIAMETER_RANGE');
+  const { y, rule } = yamlChecks(loaded, 'RULE_TEXT_GEOMETRY');
 
-  const engineVerdict = (d: number) => {
+  const engineVerdict = (content: string, height: number) => {
     const step = {
-      stepId: 's', moduleId: 'ARRAY_MOUNTING_HOLES' as const, rationale: '', enabled: true,
-      params: { diameter: d, edgeMargin: 20, rows: 2, cols: 2, layer: 'CAD_HOLES' },
+      stepId: 's', moduleId: 'ADD_TEXT_NOTE' as const, rationale: '', enabled: true,
+      params: { content, x: 0, y: 0, height, layer: 'CAD_TEXT' },
       status: 'pending' as const,
     };
-    const res = validateStepAgainstContext(step, { width: 200, height: 140, cornerRadius: 0 }, [rule]);
-    return res.results.some((c) => c.ruleId === 'RULE_HOLE_DIAMETER_RANGE' && c.severity === 'block');
+    const res = validateStepAgainstContext(step, null, [rule]);
+    return res.results.some((c) => c.ruleId === 'RULE_TEXT_GEOMETRY' && c.severity === 'block');
   };
-  const yamlVerdict = (d: number) => {
-    // 派生属性 holeDiameterOk = 2 <= d <= 60（ui.derived 登记，口径与引擎硬下限一致）
-    const holeOk = d >= 2 && d <= (rule.thresholdValue ?? 60) ? 1 : 0;
-    return y.checks.some((c) => !evaluate_expr(c, { module: 'ARRAY_MOUNTING_HOLES', holeDiameterOk: holeOk, diameter: d }));
+  const yamlVerdict = (content: string, height: number) => {
+    // 派生属性 textHeightOk = 内容非空 且 150 <= 字高 <= 600（ui.derived 登记，与引擎硬下限一致）
+    const textOk = content.trim().length > 0 && height >= 150 && height <= (rule.thresholdValue ?? 600) ? 1 : 0;
+    return y.checks.some((c) => !evaluate_expr(c, { module: 'ADD_TEXT_NOTE', textHeightOk: textOk, content, height }));
   };
 
-  for (const d of [10, 60, 61, 1.5]) {
-    assert.equal(engineVerdict(d), yamlVerdict(d), `Ø${d} 双评估器裁决不一致`);
+  for (const [c, h] of [['COD ≤ 80', 300], ['', 300], ['编号①', 100], ['编号①', 700]] as Array<[string, number]>) {
+    assert.equal(engineVerdict(c, h), yamlVerdict(c, h), `文本('${c}',${h}) 双评估器裁决不一致`);
   }
 });
 
-test('口径互证：图层前缀（MECH.LAYER.001）派生属性同裁决', () => {
+test('口径互证：管线段长度（ENV.PIPE.001）双评估器同裁决', () => {
+  const loaded = load_rules_dir(RULES_DIR);
+  const { y, rule } = yamlChecks(loaded, 'RULE_LINE_GEOMETRY');
+
+  const engineVerdict = (x2: number) => {
+    const step = {
+      stepId: 's', moduleId: 'DRAW_PROCESS_LINE' as const, rationale: '', enabled: true,
+      params: { x1: 0, y1: 0, x2, y2: 0, layer: 'CAD_PIPE' },
+      status: 'pending' as const,
+    };
+    const res = validateStepAgainstContext(step, null, [rule]);
+    return res.results.some((c) => c.ruleId === 'RULE_LINE_GEOMETRY' && c.severity === 'block');
+  };
+  const yamlVerdict = (x2: number) => {
+    // 派生属性 pipeLengthOk = 管段长度 >= 500（ui.derived 登记，与引擎阈值一致）
+    const len = Math.hypot(x2, 0);
+    const pipeOk = len >= (rule.thresholdValue ?? 500) ? 1 : 0;
+    return y.checks.some((c) => !evaluate_expr(c, { module: 'DRAW_PROCESS_LINE', pipeLengthOk: pipeOk, x2 }));
+  };
+
+  for (const x2 of [4000, 500, 300, 0]) {
+    assert.equal(engineVerdict(x2), yamlVerdict(x2), `管段 x2=${x2} 双评估器裁决不一致`);
+  }
+});
+
+test('口径互证：图层前缀（ENV.LAYER.001）派生属性同裁决', () => {
   const loaded = load_rules_dir(RULES_DIR);
   const { y, rule } = yamlChecks(loaded, 'RULE_LAYER_CONVENTION');
 
   const engineVerdict = (layer: string) => {
     const step = {
-      stepId: 's', moduleId: 'DRAW_BASE_PLATE' as const, rationale: '', enabled: true,
-      params: { width: 100, height: 100, layer }, status: 'pending' as const,
+      stepId: 's', moduleId: 'DRAW_PROCESS_TANK' as const, rationale: '', enabled: true,
+      params: { width: 6000, height: 4000, label: '调节池', labelHeight: 300, layer }, status: 'pending' as const,
     };
     const res = validateStepAgainstContext(step, null, [rule]);
     return res.results.some((c) => c.ruleId === 'RULE_LAYER_CONVENTION' && c.severity === 'block');
@@ -187,7 +212,7 @@ test('口径互证：图层前缀（MECH.LAYER.001）派生属性同裁决', () 
     return y.checks.some((c) => !evaluate_expr(c, { layerOk }));
   };
 
-  for (const layer of ['CAD_OUTLINE', 'ISO_HOLES', 'TEMP_BAD', '']) {
+  for (const layer of ['CAD_TANK', 'ISO_HOLES', 'TEMP_BAD', '']) {
     assert.equal(engineVerdict(layer), yamlVerdict(layer), `图层 ${layer} 双评估器裁决不一致`);
   }
 });

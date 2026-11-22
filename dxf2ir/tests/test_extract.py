@@ -122,10 +122,13 @@ def test_rect_layer_split_plate_vs_pocket(tmp_path) -> None:
     doc = ezdxf.new("R2013", setup=True)
     doc.layers.add("CAD_OUTLINE", color=7)
     doc.layers.add("CAD_SLOTS", color=7)
+    doc.layers.add("CAD_TANK", color=7)
     doc.layers.add("CAD_CUSTOM_JIG", color=7)
     msp = doc.modelspace()
     # 外轮廓层矩形 → plate
     msp.add_lwpolyline([(0, 0), (100, 0), (100, 60), (0, 60)], close=True, dxfattribs={"layer": "CAD_OUTLINE"})
+    # 构筑物层矩形 → plate（M-I：池体框语义同外轮廓）
+    msp.add_lwpolyline([(200, 0), (260, 0), (260, 40), (200, 40)], close=True, dxfattribs={"layer": "CAD_TANK"})
     # 铣削特征层矩形 → pocket
     msp.add_lwpolyline([(20, 10), (60, 10), (60, 40), (20, 40)], close=True, dxfattribs={"layer": "CAD_SLOTS"})
     # 自定义层矩形 → pocket（非外轮廓层即减料语义）
@@ -135,7 +138,8 @@ def test_rect_layer_split_plate_vs_pocket(tmp_path) -> None:
     assert report["unrecognized"] == []
     plates = [e for e in ir["entities"] if e["kind"] == "plate"]
     pockets = [e for e in ir["entities"] if e["kind"] == "pocket"]
-    assert len(plates) == 1 and plates[0]["layer"] == "CAD_OUTLINE"
+    assert len(plates) == 2
+    assert {p["layer"] for p in plates} == {"CAD_OUTLINE", "CAD_TANK"}
     assert len(pockets) == 2
     slot_layer = next(e for e in pockets if e["layer"] == "CAD_SLOTS")
     assert (slot_layer["x"], slot_layer["y"], slot_layer["width"], slot_layer["height"]) == (20, 10, 40, 30)

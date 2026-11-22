@@ -1,0 +1,132 @@
+# ============================================================================
+# AI4CAD Command Center 规则登记 · 环保工艺（化工污水处理）领域
+# ----------------------------------------------------------------------------
+# 对齐的口径（reference/ai4cad/src/cad_automation/rules/loader.py）：
+#   · fail-loud：阈值写法不合法 / severity 不在词表 / 无 check 条目 / 规则数为 0
+#     —— 一律 RuleFileError，绝不静默降级（历史教训："=5" 被当成 EQ+'=5'，恒判违规不报错）。
+#   · 阈值表达式：操作符置于开头（>= <= != ≥ ≤ > < =）且**其后必须为数值**；
+#     裸字符串为字符串等值（如 when: module: DRAW_PROCESS_TANK）——`=字符串` 会被拒载。
+#   · severity 词表：ERROR / WARNING / INFO / HINT（词表唯一真源在本文件头部，不另行手抄）。
+#   · 兑现判据：下方 `条文 N → 编译 M` 声明数 ≠ 实际解析数 → 拒载（残缺文件不许当门禁）。
+#
+# 本文件是环保工艺域规则定义的**唯一真源**；src/core/cadCatalog.ts 的
+# INITIAL_DETERMINISTIC_RULES 是它的冻结快照（机器产物），一致性由
+# src/server/ruleLoader.test.ts 的闸门钉着：改这份必须同批改快照，闸门红了就是两本账。
+#
+# severity 映射（明示降级，非静默绕过）：ERROR → 引擎 block（阻断落图）；
+#   WARNING / INFO / HINT → 引擎 warn。本引擎只有两级。
+#
+# ui: 块是 Command Center 的扩展（主仓 loader 容忍未知键）。when/check 保持主仓口径、
+#   可被主仓 ConditionEvaluator 对同一属性视图求值；语义超出表达式语言的部分
+#   （图层前缀、尺寸域、文本字高域）落在派生属性上（与主仓 slope/Ct 同例），
+#   派生公式在 ui.derived 里逐条登记，实现以前端确定性引擎为准。
+#
+# 单位口径：图形单位 mm（1m = 1000 图形单位）。工艺流程图为示意图，不做比例语义；
+#   构筑物包络阈值按总图常用幅面折算（10 万图形单位 = 100m）。
+# ============================================================================
+
+# 条文 5 → 编译 5
+
+rules:
+  - id: ENV.LAYER.001
+    target: PlanStep
+    description: 所有构筑物、管线与标注实体必须落入以 CAD_ 或 ISO_ 开头的受控标准图层。
+    severity: ERROR
+    category: 制图规范
+    source: Command Center 默认门禁（人工登记，无规范条文出处）
+    check:
+      layerOk: ">=1"
+    ui:
+      engine: RULE_LAYER_CONVENTION
+      name: 标准图层命名约束
+      enabled: true
+      stringPrefix: CAD_
+      derived: layerOk = 图层名匹配 ^(CAD_|ISO_) 前缀 → 1，否则 0；未携带图层参数的步骤不适用
+
+  - id: ENV.TANK.001
+    target: PlanStep
+    description: 单体构筑物平面尺寸不得超过总图有效幅面包络上限（示意图幅面），避免超限绘制。
+    severity: ERROR
+    category: 边界校验
+    source: Command Center 默认门禁（人工登记，10 万图形单位 = 100m 幅面）
+    when:
+      module: DRAW_PROCESS_TANK
+    check:
+      width: "<=100000"
+      height: "<=100000"
+    ui:
+      engine: RULE_WORKPIECE_BOUNDS
+      name: 构筑物包络尺寸上限
+      enabled: true
+      thresholdLabel: 最大允许边长
+      thresholdValue: 100000
+      thresholdUnit: mm
+      thresholdMin: 5000
+      thresholdMax: 200000
+      thresholdStep: 5000
+
+  - id: ENV.SNAP.001
+    target: PlanStep
+    description: 构筑物平面尺寸应对齐至工程模数步长（总图模数 500 图形单位 = 0.5m），未对齐时发出告警或自动吸附。
+    severity: WARNING
+    category: 精度规范
+    source: Command Center 默认门禁（人工登记）
+    when:
+      module: DRAW_PROCESS_TANK
+    check:
+      gridAligned: ">=1"
+    ui:
+      engine: RULE_GRID_SNAP
+      name: 工程模数网格吸附
+      enabled: true
+      thresholdLabel: 模数网格步长
+      thresholdValue: 500
+      thresholdUnit: mm
+      thresholdMin: 100
+      thresholdMax: 1000
+      thresholdStep: 100
+      derived: gridAligned = |width−snap(width)| 与 |height−snap(height)| 均为 0 → 1；snap 步长取 ui.thresholdValue
+
+  - id: ENV.TEXT.001
+    target: PlanStep
+    description: 工艺注释文本内容不得为空，字高须位于总图可读区间（150–600 图形单位）。
+    severity: ERROR
+    category: 制图规范
+    source: Command Center 默认门禁（人工登记，总图字高惯例 3.5mm 出图 × 比例折算）
+    when:
+      module: ADD_TEXT_NOTE
+    check:
+      textHeightOk: ">=1"
+    ui:
+      engine: RULE_TEXT_GEOMETRY
+      name: 工艺注释文本校验
+      enabled: true
+      thresholdLabel: 最大字高
+      thresholdValue: 600
+      thresholdUnit: mm
+      thresholdMin: 150
+      thresholdMax: 1000
+      thresholdStep: 50
+      derived: textHeightOk = 内容非空 且 150 <= 字高 <= 600 → 1，否则 0（150 为引擎硬下限）
+
+  - id: ENV.PIPE.001
+    target: PlanStep
+    description: 管线段长度不得低于最小图示长度（过短管线在总图上不可读），且端点坐标须有效。
+    severity: ERROR
+    category: 工艺约束
+    source: Command Center 默认门禁（人工登记，500 图形单位 = 0.5m 最短图示管段）
+    when:
+      module: DRAW_PROCESS_LINE
+    check:
+      pipeLengthOk: ">=1"
+    ui:
+      engine: RULE_LINE_GEOMETRY
+      name: 管线段长度校验
+      enabled: true
+      thresholdLabel: 最短管段长度
+      thresholdValue: 500
+      thresholdUnit: mm
+      thresholdMin: 100
+      thresholdMax: 5000
+      thresholdStep: 100
+      derived: pipeLengthOk = 两端点有效 且 管段长度 >= 500 → 1，否则 0

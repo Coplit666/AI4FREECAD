@@ -67,7 +67,7 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
   onRemoveStep,
   onAddModule,
 }) => {
-  const [selectedAddModule, setSelectedAddModule] = useState<CadModuleId>('DRAW_BASE_PLATE');
+  const [selectedAddModule, setSelectedAddModule] = useState<CadModuleId>('DRAW_PROCESS_TANK');
 
   // F3 重复步检测：与更早步骤的模块+参数完全一致 → 幻觉标记（badge 由步骤卡片渲染）
   const duplicateOf = useMemo(() => {
@@ -125,7 +125,7 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
             rows={3}
             value={prompt}
             onChange={(e) => onPromptChange(e.target.value)}
-            placeholder="例如：生成一块 240x160mm 铝制安装基板，四角倒圆 R12，中心开 Ø50mm 孔，四角布置 Ø10mm 安装孔..."
+            placeholder="例如：调节池→中和反应池→混凝沉淀池→水解酸化池→接触氧化池→二沉池→排放口 的化工废水处理流程..."
             className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 resize-y"
           />
         </div>

@@ -1,15 +1,10 @@
-export type CadModuleCategory = 'layer' | 'geometry' | 'feature' | 'annotation';
+export type CadModuleCategory = 'layer' | 'process' | 'annotation';
 
 export type CadModuleId =
   | 'CREATE_LAYER'
-  | 'DRAW_BASE_PLATE'
-  | 'ARRAY_MOUNTING_HOLES'
-  | 'ARRAY_PCD_HOLES'
-  | 'CUT_CENTER_BORE'
-  | 'CUT_COUNTERBORE'
-  | 'CUT_KEYWAY_SLOT'
-  | 'CUT_RECT_POCKET'
-  | 'ADD_CORNER_FILLET'
+  | 'DRAW_PROCESS_TANK'
+  | 'DRAW_PROCESS_LINE'
+  | 'ADD_TEXT_NOTE'
   | 'ADD_CENTERLINES'
   | 'ADD_LINEAR_DIMENSION';
 

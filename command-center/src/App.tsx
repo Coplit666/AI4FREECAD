@@ -99,7 +99,7 @@ export default function App() {
 
   const [prompt, setPrompt] = useState<string>(saved?.prompt ?? boot.prompt);
   const [intentSummary, setIntentSummary] = useState<string | null>(
-    saved?.intentSummary ?? '已加载基准方案：伺服电机安装法兰板（全链路受确定性规则门禁保护）'
+    saved?.intentSummary ?? '已加载基准方案：化工废水处理工艺流程图（全链路受确定性规则门禁保护）'
   );
   /** G4：本次计划是否骨架 miss（字符串=原因，LLM 兜底）；null = 骨架命中或未规划 */
   const [skeletonMiss, setSkeletonMiss] = useState<string | null>(null);;

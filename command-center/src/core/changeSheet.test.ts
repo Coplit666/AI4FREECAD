@@ -11,16 +11,16 @@ import { createInitialDocumentState, executeFullPlan } from './deterministicEngi
 import { CAD_PRESETS, INITIAL_DETERMINISTIC_RULES } from './cadCatalog';
 import { CadDocumentState, PlanStep } from './cadTypes';
 
-function runServoPreset(): { doc: CadDocumentState; steps: PlanStep[] } {
+function runPfdPreset(): { doc: CadDocumentState; steps: PlanStep[] } {
   const steps = CAD_PRESETS[0].steps.map((s, i) => ({ ...s, stepId: `step_${i}`, status: 'pending' as const }));
   const run = executeFullPlan(createInitialDocumentState(), steps, INITIAL_DETERMINISTIC_RULES);
   return { doc: run.nextDoc, steps };
 }
 
-test('空图 → 伺服法兰：10 实体全部为新增（初始态已含标准图层，图层零变化）', () => {
-  const { doc } = runServoPreset();
+test('空图 → 化工废水 PFD：21 实体全部为新增（初始态已含标准图层，图层零变化）', () => {
+  const { doc } = runPfdPreset();
   const diff = diffDocuments(createInitialDocumentState(), doc);
-  assert.equal(diff.counts.added, 10);
+  assert.equal(diff.counts.added, 21);
   assert.equal(diff.counts.removed, 0);
   assert.equal(diff.counts.unchanged, 0);
   assert.equal(diff.layersAdded.length, 0);
@@ -79,7 +79,7 @@ test('图层变化单列：新增/颜色/可见性', () => {
 
 test('successorSnapshot：审计链重建改前/改后', () => {
   const empty = createInitialDocumentState();
-  const { doc } = runServoPreset();
+  const { doc } = runPfdPreset();
   // auditLog 最新在前：r2 的改前 = r1 的改后
   const r1 = { id: 'r1', snapshotBefore: empty };
   const r2 = { id: 'r2', snapshotBefore: doc };
@@ -87,24 +87,24 @@ test('successorSnapshot：审计链重建改前/改后', () => {
   const s1 = successorSnapshot([r2, r1], 'r1', currentDoc);
   assert.ok(s1);
   assert.equal(s1.before.entities.length, 0);
-  assert.equal(s1.after.entities.length, 10); // r1 的改后 = r2 的改前
+  assert.equal(s1.after.entities.length, 21); // r1 的改后 = r2 的改前
   const s2 = successorSnapshot([r2, r1], 'r2', currentDoc);
   assert.ok(s2);
-  assert.equal(s2.before.entities.length, 10);
+  assert.equal(s2.before.entities.length, 21);
   assert.equal(s2.after.entities.length, 0); // 最新一条的改后 = 当前图纸
   assert.equal(successorSnapshot([r2, r1], 'ghost', currentDoc), null);
 });
 
 test('改图单 Markdown：完整结构与关键数字', () => {
   const empty = createInitialDocumentState();
-  const { doc } = runServoPreset();
+  const { doc } = runPfdPreset();
   const sheet = buildChangeSheet(empty, doc, {
     recordId: 'audit_1',
     timestamp: '2026-11-21T08:00:00.000Z',
     mode: 'batch',
-    executedModules: ['DRAW_BASE_PLATE', 'ADD_CORNER_FILLET', 'CUT_CENTER_BORE', 'ARRAY_MOUNTING_HOLES', 'ADD_CENTERLINES', 'ADD_LINEAR_DIMENSION'],
+    executedModules: ['DRAW_PROCESS_TANK', 'DRAW_PROCESS_LINE', 'ADD_TEXT_NOTE'],
     status: 'committed',
-    summary: '全量确定性执行 6 步',
+    summary: '全量确定性执行 14 步',
     rulesDigest: 'a'.repeat(64),
   });
   assert.equal(sheet.schema, 'ai4cad.change-sheet/v1');
@@ -112,8 +112,8 @@ test('改图单 Markdown：完整结构与关键数字', () => {
   const md = changeSheetToMarkdown(sheet);
   assert.match(md, /# AI4CAD 改图单/);
   assert.match(md, /记录编号：audit_1/);
-  assert.match(md, /### 新增实体（10 个）/);
-  assert.match(md, /220×160/);
+  assert.match(md, /### 新增实体（21 个）/);
+  assert.match(md, /6000×4000/);
   assert.match(md, /规则指纹：a{20,}/);
   assert.match(md, /## 图层变化/);
   assert.match(md, /零图层变化/); // 初始态与改后同为 5 标准图层

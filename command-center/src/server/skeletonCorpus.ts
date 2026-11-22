@@ -1,11 +1,10 @@
-/** skeletonCorpus —— M-G/G1 黄金语料库：骨架解析器的行为规格。
+/** skeletonCorpus —— M-I 黄金语料库：骨架解析器的行为规格（环保工艺域 · 化工污水处理）。
  *
- *  每条用例 = 真实风格的变体提示 + 期望计划（moduleId + params 精确快照）；
+ *  每条用例 = 真实风格的工艺需求提示 + 期望计划（moduleId + params 精确快照）；
  *  expect 为 null 表示"应回退 LLM 路径"（骨架锚点缺失，fail-closed 交给兜底）。
- *  语料分四桶：variant 表述变体 / omission 省略缺省 / combo 多特征组合 / negative 负例。
+ *  语料分四桶：variant 表述变体 / omission 省略缺省 / combo 多要素组合 / negative 负例。
  *
- *  用例按里程碑分桶入库（B1 尺寸句式 / B2 倒圆主孔 / B3 四角启发 / B4 多槽量词），
- *  每桶独立提交且 npm test 全绿——语料即 TDD 驱动，先落规格后补解析。
+ *  用例按批次入库（I3 领域转向首批），npm test 全绿提交。
  *  注意：rationale/intentSummary 属展示文本不进快照（runner 只钉 moduleId+params+enabled）。
  */
 
@@ -28,475 +27,211 @@ export interface SkeletonCorpusCase {
 
 // ---- 步骤规格构造器（与 skeletonParser 产出的 params 形状逐字段一致）----
 
-const plate = (width: number, height: number): SkeletonStepSpec => ({
-  moduleId: 'DRAW_BASE_PLATE',
-  params: { width, height, layer: 'CAD_OUTLINE' },
-});
-
-const fillet = (radius: number): SkeletonStepSpec => ({
-  moduleId: 'ADD_CORNER_FILLET',
-  params: { radius },
-});
-
-const bore = (diameter: number, offsetX = 0, offsetY = 0): SkeletonStepSpec => ({
-  moduleId: 'CUT_CENTER_BORE',
-  params: { diameter, offsetX, offsetY, layer: 'CAD_HOLES' },
-});
-
-const holeArray = (diameter: number, edgeMargin: number, rows: number, cols: number): SkeletonStepSpec => ({
-  moduleId: 'ARRAY_MOUNTING_HOLES',
-  params: { diameter, edgeMargin, rows, cols, layer: 'CAD_HOLES' },
-});
-
-const pcdArray = (
-  diameter: number,
-  count: number,
-  pcdDiameter: number,
+const tank = (
+  label: string,
   offsetX = 0,
-  offsetY = 0
+  offsetY = 0,
+  width = 6000,
+  height = 4000,
+  labelHeight = 300,
+  layer = 'CAD_TANK'
 ): SkeletonStepSpec => ({
-  moduleId: 'ARRAY_PCD_HOLES',
-  params: { diameter, count, pcdDiameter, offsetX, offsetY, layer: 'CAD_HOLES' },
+  moduleId: 'DRAW_PROCESS_TANK',
+  params: { width, height, label, labelHeight, offsetX, offsetY, layer },
 });
 
-const pocket = (width: number, height: number, offsetX = 0, offsetY = 0): SkeletonStepSpec => ({
-  moduleId: 'CUT_RECT_POCKET',
-  params: { width, height, offsetX, offsetY, layer: 'CAD_SLOTS' },
+const pline = (x1: number, y1: number, x2: number, y2: number, layer = 'CAD_PIPE'): SkeletonStepSpec => ({
+  moduleId: 'DRAW_PROCESS_LINE',
+  params: { x1, y1, x2, y2, layer },
 });
 
-const counterbore = (cbDia: number, pilotDia: number, offsetX = 0, offsetY = 0): SkeletonStepSpec => ({
-  moduleId: 'CUT_COUNTERBORE',
-  params: { counterboreDiameter: cbDia, pilotDiameter: pilotDia, offsetX, offsetY, layer: 'CAD_HOLES' },
-});
-
-const slot = (
-  length: number,
-  width: number,
-  orientation: 'horizontal' | 'vertical',
-  offsetX = 0,
-  offsetY = 0
-): SkeletonStepSpec => ({
-  moduleId: 'CUT_KEYWAY_SLOT',
-  params: { length, width, offsetX, offsetY, orientation, layer: 'CAD_SLOTS' },
+const tnote = (content: string, x = 0, y = 0, height = 300, layer = 'CAD_TEXT'): SkeletonStepSpec => ({
+  moduleId: 'ADD_TEXT_NOTE',
+  params: { content, x, y, height, layer },
 });
 
 const centerlines = (): SkeletonStepSpec => ({
   moduleId: 'ADD_CENTERLINES',
-  params: { overhang: 12, layer: 'CAD_CENTER' },
+  params: { overhang: 500, layer: 'CAD_CENTER' },
 });
 
 const dimV = (): SkeletonStepSpec => ({
   moduleId: 'ADD_LINEAR_DIMENSION',
-  params: { axis: 'vertical', offset: 24, layer: 'CAD_DIM' },
+  params: { axis: 'vertical', offset: 1000, layer: 'CAD_DIM' },
 });
 
 const dimH = (): SkeletonStepSpec => ({
   moduleId: 'ADD_LINEAR_DIMENSION',
-  params: { axis: 'horizontal', offset: 24, layer: 'CAD_DIM' },
+  params: { axis: 'horizontal', offset: 1000, layer: 'CAD_DIM' },
 });
 
 // ---- 语料本体 ----
 
 export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
-  // ===== 基线桶（G1 基建时入库，全部为 F4 验收实测已通过的行为存档）=====
+  // ===== I3 桶：工艺流程图（PFD）领域句式 =====
   {
-    id: 'G1-01',
+    id: 'I3-01',
     category: 'combo',
-    prompt:
-      '设计一块 180x120mm 的传感器安装基板：第一步生成基板轮廓，四角倒圆 R8，中心 Y=+10 处开 Ø28mm 镜头过孔，四角 2x2 布置 Ø6mm 安装孔（边距 15mm），然后生成中心线和垂直高度标注。',
-    expect: [plate(180, 120), fillet(8), bore(28, 0, 10), holeArray(6, 15, 2, 2), centerlines(), dimV()],
-    note: 'F4 验收提示词原样存档（模块链完整：基板→倒圆→主孔→孔阵→中心线→标注）',
-  },
-  {
-    id: 'G1-02',
-    category: 'variant',
-    prompt: '帮我生成一块 200x140mm 的基板',
-    expect: [plate(200, 140)],
-    note: '单步"画块板"是合法需求，仍直出不回退',
-  },
-  {
-    id: 'G1-03',
-    category: 'variant',
-    prompt: '生成一块 300x180mm 的导轨底板，四角倒圆 R10，下部 Y=-42 处开 90x14mm 的水平腰形槽，生成中心线。',
-    expect: [plate(300, 180), fillet(10), slot(90, 14, 'horizontal', 0, -42), centerlines()],
-    note: '槽的负 Y 偏移 + 底板/导轨等基板词变体',
-  },
-  {
-    id: 'G1-04',
-    category: 'variant',
-    prompt: '设计一块 220x160mm 基板，四角倒圆 R12，生成水平外廓标注和垂直高度标注。',
-    expect: [plate(220, 160), fillet(12), dimV(), dimH()],
-    note: '双标注并存；步骤序固定为垂直→水平（与文本顺序无关，解析器同构序）',
-  },
-  {
-    id: 'G1-05',
-    category: 'variant',
-    prompt: '设计一块 150x100mm 基板，中心开 φ20mm 定位孔。',
-    expect: [plate(150, 100), bore(20)],
-    note: 'Ø 符号变体：φ',
-  },
-  {
-    id: 'G1-06',
-    category: 'variant',
-    prompt: '设计一块 150x100mm 基板，中心开直径 20mm 定位孔。',
-    expect: [plate(150, 100), bore(20)],
-    note: 'Ø 符号变体："直径"汉字写法',
-  },
-  {
-    id: 'G1-07',
-    category: 'omission',
-    prompt: '设计一块 200x140mm 基板，四角 2x2 布置 Ø10mm 安装孔。',
-    expect: [plate(200, 140), holeArray(10, 13, 2, 2)],
-    note: '孔阵缺省边距自动取安全值 ceil(Ø/2 + 8)',
-  },
-  {
-    id: 'G1-08',
-    category: 'omission',
-    prompt: '设计一块 180x120mm 基板，中心开 Ø40mm 定位孔。',
-    expect: [plate(180, 120), bore(40)],
-    note: '主孔无 X/Y 偏移表述 → 缺省 (0, 0)',
-  },
-  {
-    id: 'G1-09',
-    category: 'combo',
-    prompt:
-      '设计一块 220x160mm 基板，四角倒圆 R8，中心 Y=+5 处开 Ø20mm 定位孔，2x2 布置 Ø8mm 安装孔（边距 12mm），开 60x10mm 的水平腰形槽，生成中心线，加水平外廓标注和垂直高度标注。',
+    prompt: '调节池→中和反应池→混凝沉淀池→二沉池→排放口',
     expect: [
-      plate(220, 160),
-      fillet(8),
-      bore(20, 0, 5),
-      holeArray(8, 12, 2, 2),
-      slot(60, 10, 'horizontal'),
+      tank('①调节池', 0),
+      pline(3000, 0, 6000, 0),
+      tank('②中和反应池', 9000),
+      pline(12000, 0, 15000, 0),
+      tank('③混凝沉淀池', 18000),
+      pline(21000, 0, 24000, 0),
+      tank('④二沉池', 27000),
+      pline(30000, 0, 33000, 0),
+      tank('⑤排放口', 36000),
+    ],
+    note: '招牌句式：流程序列直出（5 构筑物 + 4 管线，等距排布，缺省 6000×4000 池型）',
+  },
+  {
+    id: 'I3-02',
+    category: 'variant',
+    prompt: "画化工废水处理站工艺流程图：调节池→中和反应池→混凝沉淀池→水解酸化池→接触氧化池→二沉池→排放口，标注 '进水 COD 800'。",
+    expect: [
+      tank('①调节池', 0),
+      pline(3000, 0, 6000, 0),
+      tank('②中和反应池', 9000),
+      pline(12000, 0, 15000, 0),
+      tank('③混凝沉淀池', 18000),
+      pline(21000, 0, 24000, 0),
+      tank('④水解酸化池', 27000),
+      pline(30000, 0, 33000, 0),
+      tank('⑤接触氧化池', 36000),
+      pline(39000, 0, 42000, 0),
+      tank('⑥二沉池', 45000),
+      pline(48000, 0, 51000, 0),
+      tank('⑦排放口', 54000),
+      tnote('进水 COD 800', 0, 6000),
+    ],
+    note: '首段引导语剥离（"画…流程图："）+ 尾部注释引号缺省排布（7 构筑物 + 6 管线 + 1 注释）',
+  },
+  {
+    id: 'I3-03',
+    category: 'variant',
+    prompt: '粗格栅→细格栅→曝气沉砂池→生化池→出水（构筑物 6000x4000）。',
+    expect: [
+      tank('①粗格栅', 0, 0, 6000, 4000),
+      pline(3000, 0, 6000, 0),
+      tank('②细格栅', 9000, 0, 6000, 4000),
+      pline(12000, 0, 15000, 0),
+      tank('③曝气沉砂池', 18000, 0, 6000, 4000),
+      pline(21000, 0, 24000, 0),
+      tank('④生化池', 27000, 0, 6000, 4000),
+      pline(30000, 0, 33000, 0),
+      tank('⑤出水', 36000, 0, 6000, 4000),
+    ],
+    note: '序列尺寸修饰（括号内 6000x4000 作用于全部构筑物）+ 格栅/沉砂等非"池"字名词',
+  },
+  {
+    id: 'I3-04',
+    category: 'omission',
+    prompt: '调节池→中和池（构筑物 6m x 4m）。',
+    expect: [
+      tank('①调节池', 0, 0, 6000, 4000),
+      pline(3000, 0, 6000, 0),
+      tank('②中和池', 9000, 0, 6000, 4000),
+    ],
+    note: '米单位尺寸自动 ×1000（6m x 4m → 6000×4000 图形单位）',
+  },
+  {
+    id: 'I3-05',
+    category: 'variant',
+    prompt: '画一个 8000x5000 的调节池，生成中心线。',
+    expect: [tank('调节池', 0, 0, 8000, 5000), centerlines()],
+    note: '单构筑物（mm 尺寸字面直通）+ 中心线依附',
+  },
+  {
+    id: 'I3-06',
+    category: 'variant',
+    prompt: '8m x 5m 的中和反应池，加水平外廓标注。',
+    expect: [tank('中和反应池', 0, 0, 8000, 5000), dimH()],
+    note: '单构筑物米单位 + 水平标注（依附基准构筑物）',
+  },
+  {
+    id: 'I3-07',
+    category: 'omission',
+    prompt: '画一个圆形二沉池。',
+    expect: [tank('圆形二沉池')],
+    note: '构筑物无尺寸 → 缺省 6000×4000；前导动词/量词剥离后名含修饰词（"圆形二沉池"）',
+  },
+  {
+    id: 'I3-08',
+    category: 'variant',
+    prompt: "标注 '进水 COD 800 → 出水 COD ≤ 80' 在 (0, 6000)。",
+    expect: [tnote('进水 COD 800 → 出水 COD ≤ 80', 0, 6000)],
+    note: '引号文本 + 显式"在 (x, y)"位置',
+  },
+  {
+    id: 'I3-09',
+    category: 'variant',
+    prompt: "标注 '②加药点：PAC 50mg/L'。",
+    expect: [tnote('②加药点：PAC 50mg/L', 0, 6000)],
+    note: '引号文本缺省位置（首条 y=6000 排布）',
+  },
+  {
+    id: 'I3-10',
+    category: 'variant',
+    prompt: '管线从 (3000,0) 到 (6000,0)。',
+    expect: [pline(3000, 0, 6000, 0)],
+    note: '独立管线段（坐标直通）',
+  },
+  {
+    id: 'I3-11',
+    category: 'combo',
+    prompt: '画一个 6000x4000 的调节池，管线从 (3000,0) 到 (9000,0)，标注 "DN200 输水管"。',
+    expect: [
+      tank('调节池', 0, 0, 6000, 4000),
+      pline(3000, 0, 9000, 0),
+      tnote('DN200 输水管', 0, 6000),
+    ],
+    note: '构筑物+管线+文本三要素组合',
+  },
+  {
+    id: 'I3-12',
+    category: 'combo',
+    prompt: '调节池→混凝沉淀池→二沉池，生成中心线，标注水平外廓和垂直高度。',
+    expect: [
+      tank('①调节池', 0),
+      pline(3000, 0, 6000, 0),
+      tank('②混凝沉淀池', 9000),
+      pline(12000, 0, 15000, 0),
+      tank('③二沉池', 18000),
       centerlines(),
       dimV(),
       dimH(),
     ],
-    note: '六模块紧凑组合（槽尺寸对 60×10 不得被误当基板锚点）',
+    note: '序列 + 中心线 + 双标注组合（标注依附最新基准构筑物）',
   },
   {
-    id: 'G1-10',
+    id: 'I3-13',
     category: 'negative',
-    prompt: '帮我设计一个法兰',
-    expect: null,
-    note: '无任何尺寸对 → 骨架锚点缺失，回退 LLM',
-  },
-  {
-    id: 'G1-11',
-    category: 'negative',
-    prompt: '设计一块 5x3mm 的小板',
-    expect: null,
-    note: '尺寸低于引擎门禁下限（20mm）→ 不当基板，回退 LLM',
-  },
-
-  // ===== B1 桶：尺寸句式 / 单位变体 / 基板锚点扫描 =====
-  {
-    id: 'B1-01',
-    category: 'variant',
-    prompt: '设计一块长 180 宽 120 的基板，生成中心线。',
-    expect: [plate(180, 120), centerlines()],
-    note: '"长 N 宽 M" 句式直出（无 N×M 连写）',
-  },
-  {
-    id: 'B1-02',
-    category: 'variant',
-    prompt: '设计一块 180mm x 120mm 的基板，四角倒圆 R8。',
-    expect: [plate(180, 120), fillet(8)],
-    note: '尺寸对之间携带单位："180mm x 120mm"',
-  },
-  {
-    id: 'B1-03',
-    category: 'variant',
-    prompt: '设计一块 180 毫米×120 毫米 的底板，生成水平外廓标注。',
-    expect: [plate(180, 120), dimH()],
-    note: '毫米单位 + × 符号 + 空格变体',
-  },
-  {
-    id: 'B1-04',
-    category: 'variant',
-    prompt: '设计一块长 240mm、宽 160mm 的面板，中心开 Ø25mm 定位孔。',
-    expect: [plate(240, 160), bore(25)],
-    note: '长/宽句式 + mm + 中文顿号分隔',
-  },
-  {
-    id: 'B1-05',
-    category: 'variant',
-    prompt: '四角 2x2 布置 Ø6mm 安装孔（边距 15mm）的 180x120 基板，生成中心线。',
-    expect: [plate(180, 120), holeArray(6, 15, 2, 2), centerlines()],
-    note: '孔阵尺寸对打头：基板锚点改为"首个 ≥20×20 且未被特征占用"的扫描（修复 2×2 打头整单判死）',
-  },
-  {
-    id: 'B1-06',
-    category: 'omission',
-    prompt: '外形尺寸 240×160 的面板，四角倒圆 R10，生成中心线和垂直高度标注。',
-    expect: [plate(240, 160), fillet(10), centerlines(), dimV()],
-    note: '"外形尺寸"引导的尺寸对',
-  },
-
-  // ===== B2 桶：倒圆语序反转 + 主孔变体/多孔/偏移窗口化 =====
-  {
-    id: 'B2-01',
-    category: 'variant',
-    prompt: '设计一块 200x140mm 基板，R8 圆角，生成中心线。',
-    expect: [plate(200, 140), fillet(8), centerlines()],
-    note: '倒圆语序反转："R8 圆角"（半径在前）',
-  },
-  {
-    id: 'B2-02',
-    category: 'variant',
-    prompt: '设计一块 220x160mm 基板，正中钻 Ø28mm 的通孔，生成中心线。',
-    expect: [plate(220, 160), bore(28), centerlines()],
-    note: '主孔"正中"变体 + "的通孔"名词（原解析器只认"中心"）',
-  },
-  {
-    id: 'B2-03',
-    category: 'variant',
-    prompt: '设计一块 220x160mm 基板，居中开 Ø30 定位孔，加垂直高度标注。',
-    expect: [plate(220, 160), bore(30), dimV()],
-    note: '主孔"居中"变体 + 无单位孔径',
-  },
-  {
-    id: 'B2-04',
-    category: 'combo',
-    prompt: '设计一块 300x200mm 基板，中心开 Ø40mm 主孔，在 X=-80 处钻 Ø12mm 销孔，生成中心线。',
-    expect: [plate(300, 200), bore(40), bore(12, -80, 0), centerlines()],
-    note: '双主孔各取各的偏移（旧实现全文扫描 X= 会把 -80 串给中心孔）',
-  },
-  {
-    id: 'B2-05',
-    category: 'variant',
-    prompt: '设计一块 280x180mm 基板，在 X=60，Y=-40 处钻 Ø10mm 销孔，生成中心线。',
-    expect: [plate(280, 180), bore(10, 60, -40), centerlines()],
-    note: '纯坐标句式双偏移（在 X=…，Y=… 处），无中心关键词',
-  },
-  {
-    id: 'B2-06',
-    category: 'omission',
-    prompt: '设计一块 180x120mm 基板，中央开 Ø22mm 过孔。',
-    expect: [plate(180, 120), bore(22)],
-    note: '主孔"中央"变体',
-  },
-
-  // ===== B3 桶："四角"启发 2×2 孔阵 + 孔阵变体 =====
-  {
-    id: 'B3-01',
-    category: 'variant',
-    prompt: '设计一块 200x140mm 基板，四角各打一个 Ø8mm 安装孔，生成中心线。',
-    expect: [plate(200, 140), holeArray(8, 12, 2, 2), centerlines()],
-    note: '"四角"+Ød 孔 → 隐含 2×2 孔阵（显式 N×M 缺席），缺省边距 ceil(8/2+8)=12',
-  },
-  {
-    id: 'B3-02',
-    category: 'omission',
-    prompt: '200x140 基板，四角 Ø8 安装孔边距 20。',
-    expect: [plate(200, 140), holeArray(8, 20, 2, 2)],
-    note: '四角启发 + 无括号"边距 20"表述',
-  },
-  {
-    id: 'B3-03',
-    category: 'variant',
-    prompt: '设计一块 260x180mm 底板，2x3 布置 Ø6mm 安装孔（边距 15mm），生成中心线。',
-    expect: [plate(260, 180), holeArray(6, 15, 2, 3), centerlines()],
-    note: '显式 2x3 阵列优先（rows×cols），启发不叠加',
-  },
-  {
-    id: 'B3-04',
-    category: 'variant',
-    prompt: '设计一块 240x160mm 基板，四角各有一个 M6 螺纹孔，生成中心线。',
-    expect: [plate(240, 160), holeArray(6, 11, 2, 2), centerlines()],
-    note: 'M 螺纹公称直径当作安装孔径（M6 → Ø6），缺省边距 ceil(6/2+8)=11',
-  },
-  {
-    id: 'B3-05',
-    category: 'variant',
-    prompt: '设计一块 180x120mm 基板，四角倒圆 R8，生成中心线和垂直高度标注。',
-    expect: [plate(180, 120), fillet(8), centerlines(), dimV()],
-    note: '防误触发回归："四角"归倒圆所有（句内无孔名词），不得启发 2×2 孔阵',
-  },
-
-  // ===== B4 桶：多槽 matchAll + 量词 + 标注句式变体 + 编辑意图负例 =====
-  {
-    id: 'B4-01',
-    category: 'combo',
-    prompt: '设计一块 300x180mm 底板，开 90x14mm 的水平腰形槽，再开一个 50x10 的垂直调节槽，生成中心线。',
-    expect: [plate(300, 180), slot(90, 14, 'horizontal'), slot(50, 10, 'vertical'), centerlines()],
-    note: '双槽 matchAll + "再开一个"量词（旧实现动词后量词不识别且只取首槽）',
-  },
-  {
-    id: 'B4-02',
-    category: 'variant',
-    prompt: '设计一块 260x160mm 基板，在 X=+40 处开 80x12mm 的水平腰形槽，生成中心线。',
-    expect: [plate(260, 160), slot(80, 12, 'horizontal', 40, 0), centerlines()],
-    note: '槽的前置坐标偏移（回归存档：动词前 24 字符窗口内取 X=+40）',
-  },
-  {
-    id: 'B4-03',
-    category: 'variant',
-    prompt: '设计一块 320x220mm 的控制基板，四角倒圆 R10，标注水平外廓和垂直高度。',
-    expect: [plate(320, 220), fillet(10), dimV(), dimH()],
-    note: '"标注水平外廓和垂直高度"动词前置句式（无"标注"后缀）',
-  },
-  {
-    id: 'B4-04',
-    category: 'combo',
-    prompt:
-      '设计一块 320x220mm 基板，中心开 Ø45mm 主轴孔，四角 3x3 布置 Ø8mm 安装孔（边距 18mm），开一条 90x14mm 的水平腰形槽，生成中心线。',
-    expect: [plate(320, 220), bore(45), holeArray(8, 18, 3, 3), slot(90, 14, 'horizontal'), centerlines()],
-    note: '"开一条"量词 + 3x3 大阵列组合',
-  },
-  {
-    id: 'B4-05',
-    category: 'negative',
-    prompt: '把 200x140 基板的宽度改成 240，生成中心线。',
+    prompt: '把调节池的宽度改成 8000。',
     expect: null,
     note: '编辑意图（改成）→ 骨架只管创建请求，fail-closed 回退 LLM',
   },
   {
-    id: 'B4-06',
+    id: 'I3-14',
     category: 'negative',
-    prompt: '删除中心孔和槽。',
+    prompt: '删除二沉池。',
     expect: null,
-    note: '删除意图 → 回退 LLM（即使含受控名词也绝不创建）',
+    note: '删除意图 → 回退 LLM（即使含构筑物名词也绝不创建）',
   },
   {
-    id: 'B4-07',
-    category: 'combo',
-    prompt:
-      '设计一块 300x200mm 的控制基板，中心开 Ø40mm 主孔，在 X=-80 处钻 Ø12mm 销孔，开 90x14mm 的水平腰形槽，再开一条 50x10 的垂直调节槽，标注水平外廓和垂直高度。',
-    expect: [
-      plate(300, 200),
-      bore(40),
-      bore(12, -80, 0),
-      slot(90, 14, 'horizontal'),
-      slot(50, 10, 'vertical'),
-      dimV(),
-      dimH(),
-    ],
-    note: '回归：孔坐标（X=-80）紧邻槽子句不得串给槽偏移（槽偏移窗口限本子句、仅扫动词前缀）',
-  },
-
-  // ===== H1 桶：PCD 圆周孔阵（M-H，双向语序 + 偏移 + incomplete 守卫）=====
-  {
-    id: 'H1-01',
-    category: 'variant',
-    prompt: '设计一块 240x160mm 基板，在分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔，生成中心线。',
-    expect: [plate(240, 160), pcdArray(9, 6, 120), centerlines()],
-    note: '"分布圆 Ød 上均布 N 个 Ø…" 正向语序',
-  },
-  {
-    id: 'H1-02',
-    category: 'variant',
-    prompt: '设计一块 260x180mm 法兰底板，6 个 Ø9mm 安装孔圆周均布，分布圆 Ø140，中心开 Ø50mm 主孔。',
-    expect: [plate(260, 180), bore(50), pcdArray(9, 6, 140)],
-    note: '"N 个 Ød …圆周均布，分布圆 Øp" 数量前置语序；步骤序固定主孔在 PCD 前',
-  },
-  {
-    id: 'H1-03',
-    category: 'variant',
-    prompt: '设计一块 300x200mm 基板，圆周均布 8x Ø6mm 定位孔，PCD160，在 X=+20 处开 50x10mm 的水平腰形槽。',
-    expect: [plate(300, 200), pcdArray(6, 8, 160), slot(50, 10, 'horizontal', 20, 0)],
-    note: '"NxD" 连写 + "PCDp" 英文缩写；与槽组合',
-  },
-  {
-    id: 'H1-04',
-    category: 'omission',
-    prompt: '设计一块 280x200mm 基板，在 X=30，Y=-25 处分布圆 Ø100 上均布 4 个 Ø10mm 销孔。',
-    expect: [plate(280, 200), pcdArray(10, 4, 100, 30, -25)],
-    note: '分布圆圆心 X/Y 偏移（句窗内 axisOffset 关联）',
-  },
-  {
-    id: 'H1-05',
-    category: 'variant',
-    prompt: '设计一块 220x160mm 基板，分布圆 Ø110 上均布 6 个 M5 螺纹孔，生成中心线。',
-    expect: [plate(220, 160), pcdArray(5, 6, 110), centerlines()],
-    note: 'M 公称直径在 PCD 句式内同样生效（M5 → Ø5）',
-  },
-  {
-    id: 'H1-06',
+    id: 'I3-15',
     category: 'negative',
-    prompt: '设计一块 200x150mm 基板，圆周均布若干螺栓孔。',
+    prompt: '帮我设计一个污水处理厂的整体方案。',
     expect: null,
-    note: '有圆周分布意图但槽位不齐（无数量/孔径/分布圆）→ fail-closed 回退 LLM，不给残缺计划',
-  },
-
-  // ===== H2 桶：矩形口袋腔（M-H，腔类名词 + 与槽组合 + 下限交门禁）=====
-  {
-    id: 'H2-01',
-    category: 'variant',
-    prompt: '设计一块 300x200mm 基板，中部挖 60x40mm 的矩形腔，生成中心线。',
-    expect: [plate(300, 200), pocket(60, 40), centerlines()],
-    note: '"挖 W×H 的矩形腔"基础句式',
+    note: '无构筑物/管线/注释锚点 → 回退 LLM（"厂"不在构筑物词尾表）',
   },
   {
-    id: 'H2-02',
-    category: 'omission',
-    prompt: '设计一块 320x220mm 基板，在 X=-40，Y=30 处铣 80x50 的口袋腔，标注水平外廓和垂直高度。',
-    expect: [plate(320, 220), pocket(80, 50, -40, 30), dimV(), dimH()],
-    note: '腔心 X/Y 偏移（前置坐标子句，与槽同款窗口语义）',
-  },
-  {
-    id: 'H2-03',
-    category: 'combo',
-    prompt: '设计一块 340x240mm 底板，开 90x14mm 的水平腰形槽，再铣 60x40 的减料腔，生成中心线。',
-    expect: [plate(340, 240), slot(90, 14, 'horizontal'), pocket(60, 40), centerlines()],
-    note: '槽+腔组合：两对尺寸对各自被特征占用，互不串也不当基板锚点',
-  },
-  {
-    id: 'H2-04',
-    category: 'variant',
-    prompt: '设计一块 260x180mm 基板，开一个 70x45 的袋腔，生成中心线。',
-    expect: [plate(260, 180), pocket(70, 45), centerlines()],
-    note: '"开一个"量词 + "袋腔"名词变体',
-  },
-  {
-    id: 'H2-05',
-    category: 'variant',
-    prompt: '设计一块 200x150mm 基板，挖 3x2mm 的腔。',
-    expect: [plate(200, 150), pocket(3, 2)],
-    note: '低于 5mm 下限的腔仍由解析器直出——下限拦截是门禁职责（解析/门禁分工判据）',
-  },
-  {
-    id: 'H2-06',
-    category: 'variant',
-    prompt: '设计一块 300x200mm 基板，在 X=-50，Y=20 处开 60x10mm 的水平腰形槽，生成中心线。',
-    expect: [plate(300, 200), slot(60, 10, 'horizontal', -50, 20), centerlines()],
-    note: '回归：槽的双坐标子句（X=-50，Y=20 内含逗号）偏移完整并入匹配段——旧子句窗口会把 X 丢在上一逗号子句',
-  },
-
-  // ===== H3 桶：沉头孔（M-H，三类语式 + 主孔去重 + incomplete 守卫）=====
-  {
-    id: 'H3-01',
-    category: 'variant',
-    prompt: '设计一块 220x160mm 基板，Ø12 沉头孔，通孔 Ø5，生成中心线。',
-    expect: [plate(220, 160), counterbore(12, 5), centerlines()],
-    note: '"Ød 沉头孔，通孔 Øp" 双句式（径/锚点跨逗号句窗关联）',
-  },
-  {
-    id: 'H3-02',
-    category: 'variant',
-    prompt: '设计一块 240x180mm 基板，沉头孔 Ø14/Ø6，标注水平外廓。',
-    expect: [plate(240, 180), counterbore(14, 6), dimH()],
-    note: '"沉头孔 Ød/Øp" 斜杠连写',
-  },
-  {
-    id: 'H3-03',
-    category: 'variant',
-    prompt: '设计一块 260x200mm 基板，中心打 Ø20 沉头 M8 螺栓孔，生成中心线。',
-    expect: [plate(260, 200), counterbore(20, 8), centerlines()],
-    note: '"Ød 沉头 M8 螺栓孔" M 公称通孔变体（"打"不在主孔动词表，避免误触发主孔）',
-  },
-  {
-    id: 'H3-04',
-    category: 'combo',
-    prompt: '设计一块 260x200mm 基板，中心钻 Ø20 沉头孔，通孔 Ø8。',
-    expect: [plate(260, 200), counterbore(20, 8)],
-    note: '回归：沉头占用段参与主孔去重——"中心钻 Ø20 沉头孔"只出沉头步、不得再出主孔步',
-  },
-  {
-    id: 'H3-05',
+    id: 'I3-16',
     category: 'negative',
-    prompt: '设计一块 200x150mm 基板，打沉头孔。',
+    prompt: '→→→',
     expect: null,
-    note: '有沉头意图但槽位不齐（无沉头径/通孔径）→ fail-closed 回退 LLM',
+    note: '有箭头但无构筑物名 → no-anchor（fail-closed）',
   },
 ];
 
@@ -505,33 +240,20 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
 /** 与语料同族的模板句式（保证确定性直出），按特征类型分标签 */
 export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }> = [
   {
-    label: '基板+倒圆+孔阵',
-    prompt:
-      '设计一块 180x120mm 的安装基板，四角倒圆 R8，四角 2x2 布置 Ø6mm 安装孔（边距 15mm），生成中心线和垂直高度标注。',
+    label: '化工废水处理流程',
+    prompt: '调节池→中和反应池→混凝沉淀池→水解酸化池→接触氧化池→二沉池→排放口',
   },
   {
-    label: '基板+中心主孔',
-    prompt: '设计一块 220x160mm 的基板，中心 Y=+10 处开 Ø28mm 镜头过孔，生成中心线。',
+    label: '单构筑物',
+    prompt: '画一个 8000x5000 的调节池，生成中心线。',
   },
   {
-    label: '基板+腰形槽',
-    prompt: '设计一块 300x180mm 的底板，开 90x14mm 的水平腰形槽，标注水平外廓和垂直高度。',
+    label: '构筑物+管线+注释',
+    prompt: '画一个 6000x4000 的调节池，管线从 (3000,0) 到 (9000,0)，标注 "DN200 输水管"。',
   },
   {
-    label: '主孔+偏移销孔',
-    prompt: '设计一块 300x200mm 的基板，中心开 Ø40mm 主孔，在 X=-80 处钻 Ø12mm 销孔，生成中心线。',
-  },
-  {
-    label: 'PCD 圆周孔阵',
-    prompt: '设计一块 240x160mm 的法兰基板，中心开 Ø50mm 主孔，在分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔，生成中心线。',
-  },
-  {
-    label: '基板+口袋腔',
-    prompt: '设计一块 340x240mm 的底板，挖 80x50mm 的矩形口袋腔，开 90x14mm 的水平腰形槽，生成中心线。',
-  },
-  {
-    label: '沉头孔',
-    prompt: '设计一块 220x160mm 的基板，打 Ø12 沉头孔、通孔 Ø5，生成中心线。',
+    label: '水质指标注释',
+    prompt: "标注 '进水 COD 800 → 出水 COD ≤ 80' 在 (0, 6000)。",
   },
 ];
 
@@ -539,9 +261,6 @@ export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }
 export const SKELETON_MISS_HINTS: Record<string, string> = {
   'empty-prompt': '提示为空',
   'edit-intent': '编辑/删除类请求由 LLM 兜底处理（骨架解析器只管创建请求）',
-  'no-dimension-pair': '未识别到尺寸对（如 180x120 或"长 180 宽 120"）',
-  'no-base-anchor': '尺寸对均无法作为基板锚点（需 ≥20×20mm 且未被孔阵/槽占用）',
-  'incomplete-pcd': '圆周分布孔需要"孔数 + 孔径 + 分布圆直径"三要素齐备（如"分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔"）',
-  'incomplete-counterbore': '沉头孔需要"沉头径 + 通孔径"两要素齐备（如"Ø12 沉头孔，通孔 Ø5"）',
+  'no-anchor': '未识别到工艺锚点——可用句式：构筑物序列（A→B→C）、单构筑物（8000x5000 的调节池）、管线（从 (x,y) 到 (x,y)）、引号注释文本',
   unknown: '提示句式超出骨架词汇',
 };

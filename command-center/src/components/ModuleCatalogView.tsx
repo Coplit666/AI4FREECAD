@@ -15,8 +15,7 @@ interface ModuleCatalogViewProps {
 const CATEGORY_LABELS: Array<{ id: 'all' | CadModuleCategory; label: string }> = [
   { id: 'all', label: '全部模块' },
   { id: 'layer', label: '图层管理' },
-  { id: 'geometry', label: '基础几何' },
-  { id: 'feature', label: '加工特征' },
+  { id: 'process', label: '工艺构筑物与管线' },
   { id: 'annotation', label: '工程标注' },
 ];
 
@@ -43,8 +42,7 @@ export const ModuleCatalogView: React.FC<ModuleCatalogViewProps> = ({
 
   const categoryNameMap: Record<CadModuleCategory, string> = {
     layer: '图层管理',
-    geometry: '基础几何',
-    feature: '加工特征',
+    process: '工艺构筑物与管线',
     annotation: '工程标注',
   };
 
