@@ -160,12 +160,25 @@ curl http://localhost:3000/api/health
     骨架命中即零 LLM 调用（实测 2.08s vs LLM 90-452s）、解析不出基板锚点回退
     LLM best-of-N；验收全链实测：门禁 0 拦截 → 引擎 9 实体 → ir2dxf 对账 9/9 →
     DXF 交付；/api/health 增 skeletonHits 观测
-- **M-G 骨架泛化（2026-11-22 规划）** 🚧
+- **M-G 骨架泛化（2026-11-22 规划并收官）** ✅ 收官（G0~G4 全落地，验收达成）
   F4 已证明"确定性直出"是唯一达标路径，但解析器只对一种句式族鲁棒——泛化提高
   实际可用性，纯确定性侧工作、无模型风险（详见 `../HANDOFF.md`）：
-  - **G1 黄金语料库**：30~40 条变体提示 + 期望计划快照，node:test 全量回归（表述
-    变体/省略缺省/多特征组合/应回退 LLM 的负例，分桶）
-  - **G2 变体扩展**（语料驱动 TDD，每桶独立可交付）："长N宽M"句式、"R8 圆角"
-    语序反转、"四角"Ød 孔→隐含 2×2 孔阵、主孔"正中/中央"变体、多槽多孔全局扫描
-  - **G3 miss 分类观测**：解析失败原因枚举 → /api/health 计数，为词汇扩展提供数据
-  - **G4 前端引导**：骨架 miss 时模板句式引导卡（一键填入）
+  - **G1 黄金语料库** ✅ `src/server/skeletonCorpus.ts` 35 条用例四桶（variant/
+    omission/combo/negative）+ runner 自检（id 唯一、moduleId 全在引擎词汇表内、
+    null 期望只许 negative 桶）；语料即规格，TDD 驱动泛化
+  - **G2 变体扩展** ✅ 四桶独立提交（B1 尺寸句式/单位变体/基板锚点扫描、B2 倒圆
+    语序反转+主孔"正中/中央/居中"变体+多孔 matchAll+偏移段内解析、B3 "四角"启发
+    2×2 孔阵+M 公称直径/螺纹孔、B4 多槽 matchAll/量词/标注动词前置句式/编辑意图
+    fail-closed）；**实测揪出并修复一个真 bug**：槽偏移固定 24 字符窗口跨子句把
+    邻近主孔的 X=-80 串给槽（B4-07 回归钉住：偏移窗口限本子句、仅扫动词前缀）
+  - **G3 miss 分类观测** ✅ `parseSkeletonWithDiagnosis`（原签名保持兼容）→
+    missReason（empty-prompt/edit-intent/no-dimension-pair/no-base-anchor）→
+    /api/health `skeletonMisses` 原因分布；LLM 兜底响应带 `skeletonMiss` 字段
+  - **G4 前端引导** ✅ PlanBuilderPanel 引导卡：LLM 兜底计划伴随 4 个模板句式
+    一键填入 + miss 原因人话；数据线 API 实证（skeleton:false + skeletonMiss
+    端到端到达），浏览器内显示验证被 llama.cpp grammar 塌缩相位挡住（连续 5 次
+    500 empty grammar stack，含重启后——fail-closed 如实报错、旧计划零污染）
+  - **验收读数**：npm 102/102；浏览器三类变体全链（长宽句式+语序反转 /
+    四角启发+缺省边距 / 双孔双槽 mega 组合）plan→gate(0 拦截)→exec(6/9/7 实体)
+    →改图单→ir2dxf 对账 6/6、9/9、7/7 全绿→DXF 三件套落盘；
+    /api/health skeletonHits/skeletonMisses 观测 live
