@@ -1,0 +1,169 @@
+/** skeletonCorpus —— M-G/G1 黄金语料库：骨架解析器的行为规格。
+ *
+ *  每条用例 = 真实风格的变体提示 + 期望计划（moduleId + params 精确快照）；
+ *  expect 为 null 表示"应回退 LLM 路径"（骨架锚点缺失，fail-closed 交给兜底）。
+ *  语料分四桶：variant 表述变体 / omission 省略缺省 / combo 多特征组合 / negative 负例。
+ *
+ *  用例按里程碑分桶入库（B1 尺寸句式 / B2 倒圆主孔 / B3 四角启发 / B4 多槽量词），
+ *  每桶独立提交且 npm test 全绿——语料即 TDD 驱动，先落规格后补解析。
+ *  注意：rationale/intentSummary 属展示文本不进快照（runner 只钉 moduleId+params+enabled）。
+ */
+
+export type SkeletonCorpusCategory = 'variant' | 'omission' | 'combo' | 'negative';
+
+export interface SkeletonStepSpec {
+  moduleId: string;
+  params: Record<string, string | number>;
+}
+
+export interface SkeletonCorpusCase {
+  id: string;
+  category: SkeletonCorpusCategory;
+  prompt: string;
+  /** 期望直出的步骤（精确比对）；null = 应干净回退 LLM */
+  expect: SkeletonStepSpec[] | null;
+  /** 覆盖点说明（一句话） */
+  note?: string;
+}
+
+// ---- 步骤规格构造器（与 skeletonParser 产出的 params 形状逐字段一致）----
+
+const plate = (width: number, height: number): SkeletonStepSpec => ({
+  moduleId: 'DRAW_BASE_PLATE',
+  params: { width, height, layer: 'CAD_OUTLINE' },
+});
+
+const fillet = (radius: number): SkeletonStepSpec => ({
+  moduleId: 'ADD_CORNER_FILLET',
+  params: { radius },
+});
+
+const bore = (diameter: number, offsetX = 0, offsetY = 0): SkeletonStepSpec => ({
+  moduleId: 'CUT_CENTER_BORE',
+  params: { diameter, offsetX, offsetY, layer: 'CAD_HOLES' },
+});
+
+const holeArray = (diameter: number, edgeMargin: number, rows: number, cols: number): SkeletonStepSpec => ({
+  moduleId: 'ARRAY_MOUNTING_HOLES',
+  params: { diameter, edgeMargin, rows, cols, layer: 'CAD_HOLES' },
+});
+
+const slot = (
+  length: number,
+  width: number,
+  orientation: 'horizontal' | 'vertical',
+  offsetX = 0,
+  offsetY = 0
+): SkeletonStepSpec => ({
+  moduleId: 'CUT_KEYWAY_SLOT',
+  params: { length, width, offsetX, offsetY, orientation, layer: 'CAD_SLOTS' },
+});
+
+const centerlines = (): SkeletonStepSpec => ({
+  moduleId: 'ADD_CENTERLINES',
+  params: { overhang: 12, layer: 'CAD_CENTER' },
+});
+
+const dimV = (): SkeletonStepSpec => ({
+  moduleId: 'ADD_LINEAR_DIMENSION',
+  params: { axis: 'vertical', offset: 24, layer: 'CAD_DIM' },
+});
+
+const dimH = (): SkeletonStepSpec => ({
+  moduleId: 'ADD_LINEAR_DIMENSION',
+  params: { axis: 'horizontal', offset: 24, layer: 'CAD_DIM' },
+});
+
+// ---- 语料本体 ----
+
+export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
+  // ===== 基线桶（G1 基建时入库，全部为 F4 验收实测已通过的行为存档）=====
+  {
+    id: 'G1-01',
+    category: 'combo',
+    prompt:
+      '设计一块 180x120mm 的传感器安装基板：第一步生成基板轮廓，四角倒圆 R8，中心 Y=+10 处开 Ø28mm 镜头过孔，四角 2x2 布置 Ø6mm 安装孔（边距 15mm），然后生成中心线和垂直高度标注。',
+    expect: [plate(180, 120), fillet(8), bore(28, 0, 10), holeArray(6, 15, 2, 2), centerlines(), dimV()],
+    note: 'F4 验收提示词原样存档（模块链完整：基板→倒圆→主孔→孔阵→中心线→标注）',
+  },
+  {
+    id: 'G1-02',
+    category: 'variant',
+    prompt: '帮我生成一块 200x140mm 的基板',
+    expect: [plate(200, 140)],
+    note: '单步"画块板"是合法需求，仍直出不回退',
+  },
+  {
+    id: 'G1-03',
+    category: 'variant',
+    prompt: '生成一块 300x180mm 的导轨底板，四角倒圆 R10，下部 Y=-42 处开 90x14mm 的水平腰形槽，生成中心线。',
+    expect: [plate(300, 180), fillet(10), slot(90, 14, 'horizontal', 0, -42), centerlines()],
+    note: '槽的负 Y 偏移 + 底板/导轨等基板词变体',
+  },
+  {
+    id: 'G1-04',
+    category: 'variant',
+    prompt: '设计一块 220x160mm 基板，四角倒圆 R12，生成水平外廓标注和垂直高度标注。',
+    expect: [plate(220, 160), fillet(12), dimV(), dimH()],
+    note: '双标注并存；步骤序固定为垂直→水平（与文本顺序无关，解析器同构序）',
+  },
+  {
+    id: 'G1-05',
+    category: 'variant',
+    prompt: '设计一块 150x100mm 基板，中心开 φ20mm 定位孔。',
+    expect: [plate(150, 100), bore(20)],
+    note: 'Ø 符号变体：φ',
+  },
+  {
+    id: 'G1-06',
+    category: 'variant',
+    prompt: '设计一块 150x100mm 基板，中心开直径 20mm 定位孔。',
+    expect: [plate(150, 100), bore(20)],
+    note: 'Ø 符号变体："直径"汉字写法',
+  },
+  {
+    id: 'G1-07',
+    category: 'omission',
+    prompt: '设计一块 200x140mm 基板，四角 2x2 布置 Ø10mm 安装孔。',
+    expect: [plate(200, 140), holeArray(10, 13, 2, 2)],
+    note: '孔阵缺省边距自动取安全值 ceil(Ø/2 + 8)',
+  },
+  {
+    id: 'G1-08',
+    category: 'omission',
+    prompt: '设计一块 180x120mm 基板，中心开 Ø40mm 定位孔。',
+    expect: [plate(180, 120), bore(40)],
+    note: '主孔无 X/Y 偏移表述 → 缺省 (0, 0)',
+  },
+  {
+    id: 'G1-09',
+    category: 'combo',
+    prompt:
+      '设计一块 220x160mm 基板，四角倒圆 R8，中心 Y=+5 处开 Ø20mm 定位孔，2x2 布置 Ø8mm 安装孔（边距 12mm），开 60x10mm 的水平腰形槽，生成中心线，加水平外廓标注和垂直高度标注。',
+    expect: [
+      plate(220, 160),
+      fillet(8),
+      bore(20, 0, 5),
+      holeArray(8, 12, 2, 2),
+      slot(60, 10, 'horizontal'),
+      centerlines(),
+      dimV(),
+      dimH(),
+    ],
+    note: '六模块紧凑组合（槽尺寸对 60×10 不得被误当基板锚点）',
+  },
+  {
+    id: 'G1-10',
+    category: 'negative',
+    prompt: '帮我设计一个法兰',
+    expect: null,
+    note: '无任何尺寸对 → 骨架锚点缺失，回退 LLM',
+  },
+  {
+    id: 'G1-11',
+    category: 'negative',
+    prompt: '设计一块 5x3mm 的小板',
+    expect: null,
+    note: '尺寸低于引擎门禁下限（20mm）→ 不当基板，回退 LLM',
+  },
+];
