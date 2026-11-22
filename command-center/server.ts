@@ -15,6 +15,7 @@ import {
   resolveLlmModel,
 } from './llmProvider.ts';
 import { load_rules_dir, RuleFileError } from './src/server/ruleLoader.ts';
+import { parseSkeletonPlan } from './src/server/skeletonParser.ts';
 import {
   createInitialDocumentState,
   validatePlanDeterministically,
@@ -42,6 +43,7 @@ const llmStats = {
   requests: 0,
   samples: 0,
   failedSamples: 0,
+  skeletonHits: 0,
 };
 
 interface PlanParsed {
@@ -289,6 +291,7 @@ async function startServer() {
         requests: llmStats.requests,
         samples: llmStats.samples,
         failedSamples: llmStats.failedSamples,
+        skeletonHits: llmStats.skeletonHits,
       },
     });
   });
@@ -321,6 +324,20 @@ async function startServer() {
       const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
       if (!prompt) {
         res.status(400).json({ error: '请输入自然语言 CAD 工程需求描述。' });
+        return;
+      }
+
+      // F4 确定性骨架解析器（首选）：模板需求零 LLM 调用直出——零塌缩零幻觉零等待；
+      // 解析不出基板锚点的自由文本回退 LLM 路径（best-of-N + 门禁）。
+      const skeleton = parseSkeletonPlan(prompt);
+      if (skeleton) {
+        llmStats.skeletonHits++;
+        res.json({
+          intentSummary: skeleton.intentSummary,
+          steps: skeleton.steps,
+          skeleton: true,
+          llm: { model: '(deterministic parser)', baseUrl: null, consensus: null },
+        });
         return;
       }
 
