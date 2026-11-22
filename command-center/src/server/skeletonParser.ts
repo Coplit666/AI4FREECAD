@@ -201,7 +201,9 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     }
   }
 
-  // 腰形槽：动词（可带"一个/一条/一道"量词）+ L×W + 可选方向与偏移，matchAll 按文本序
+  // 腰形槽：动词（可带"一个/一条/一道"量词）+ L×W + 可选方向与偏移，matchAll 按文本序。
+  // 偏移只扫本子句内、动词之前的前缀段（"在 X=+40 处开…"）——固定 24 字符窗口会跨子句
+  // 把邻近主孔的坐标串给槽（B4-07 回归），且匹配段内 "90X14" 的 X 也不得当偏移。
   const slotRe = new RegExp(
     `(?:开|切削|铣|加工)\\s*(?:一个|一条|一道)?\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(水平|垂直)?\\s*(?:腰形|定位|调节)?槽`,
     'g'
@@ -213,13 +215,21 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     const length = Number(slotM[1]);
     const width = Number(slotM[2]);
     const orientation = slotM[3] === '垂直' ? 'vertical' : 'horizontal';
-    const window = text.slice(Math.max(0, slotM.index - 24), slotM.index + slotM[0].length);
+    const clauseStart = (() => {
+      let s = 0;
+      for (let i = 0; i < slotM.index; i++) {
+        const ch = text[i];
+        if (ch === '，' || ch === '。' || ch === '；' || ch === '！' || ch === '？') s = i + 1;
+      }
+      return s;
+    })();
+    const prefix = text.slice(clauseStart, slotM.index);
     slots.push({
       length,
       width,
       orientation,
-      ox: axisOffset(window, 'X'),
-      oy: axisOffset(window, 'Y'),
+      ox: axisOffset(prefix, 'X'),
+      oy: axisOffset(prefix, 'Y'),
     });
     claimInside(slotM.index, slotM.index + slotM[0].length);
   }

@@ -336,6 +336,22 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     expect: null,
     note: '删除意图 → 回退 LLM（即使含受控名词也绝不创建）',
   },
+  {
+    id: 'B4-07',
+    category: 'combo',
+    prompt:
+      '设计一块 300x200mm 的控制基板，中心开 Ø40mm 主孔，在 X=-80 处钻 Ø12mm 销孔，开 90x14mm 的水平腰形槽，再开一条 50x10 的垂直调节槽，标注水平外廓和垂直高度。',
+    expect: [
+      plate(300, 200),
+      bore(40),
+      bore(12, -80, 0),
+      slot(90, 14, 'horizontal'),
+      slot(50, 10, 'vertical'),
+      dimV(),
+      dimH(),
+    ],
+    note: '回归：孔坐标（X=-80）紧邻槽子句不得串给槽偏移（槽偏移窗口限本子句、仅扫动词前缀）',
+  },
 ];
 
 // ---- G4 前端引导卡素材：骨架 miss 时的一键填入模板句式与原因人话 ----
