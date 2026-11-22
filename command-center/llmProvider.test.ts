@@ -4,6 +4,8 @@ import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   chatJson,
+  chatJsonResilient,
+  isDegenerateContent,
   LlmError,
   parseModelJson,
   readLlmConfig,
@@ -269,6 +271,102 @@ test('readLlmConfig: LLM_EXTRA_BODY 非法 JSON → fail-loud', () => {
     () => readLlmConfig({ LLM_BASE_URL: 'http://x/v1', LLM_EXTRA_BODY: '{bad' } as unknown as NodeJS.ProcessEnv),
     LlmError
   );
+});
+
+test('isDegenerateContent: 塌缩签名识别（空 / ?刷屏 / 无 JSON 特征）', () => {
+  assert.equal(isDegenerateContent(''), true);
+  assert.equal(isDegenerateContent('????????????????'), true);
+  assert.equal(isDegenerateContent('？？？？？？？？？？'), true);
+  assert.equal(isDegenerateContent('抱歉，我无法完成该请求'), true);
+  assert.equal(isDegenerateContent('{"a":1}'), false);
+  assert.equal(isDegenerateContent('好的：\n```json\n{"a":1}\n```'), false);
+});
+
+test('chatJsonResilient: 首次塌缩（?刷屏）自动重试后成功', async () => {
+  let calls = 0;
+  const mock = await startMock([
+    {
+      match: (m, p) => m === 'POST' && p === '/v1/chat/completions',
+      handle: (req, res) => {
+        calls++;
+        chatContent(calls === 1 ? '????????????????' : PLAN_JSON)(req, res);
+      },
+    },
+  ]);
+  try {
+    const result = await chatJsonResilient(makeConfig(mock.url), 'mock-model', {
+      system: 'sys',
+      user: 'usr',
+      jsonSchemaName: 'ai4cad_plan',
+      jsonSchema: { type: 'object' },
+    });
+    assert.equal(result.attempts, 2);
+    assert.match(result.content, /intentSummary/);
+    assert.equal(calls, 2);
+  } finally {
+    await mock.close();
+  }
+});
+
+test('chatJsonResilient: 首次成功不重试', async () => {
+  const mock = await startMock([
+    { match: (m, p) => m === 'POST' && p === '/v1/chat/completions', handle: chatContent(PLAN_JSON) },
+  ]);
+  try {
+    const result = await chatJsonResilient(makeConfig(mock.url), 'mock-model', {
+      system: 'sys',
+      user: 'usr',
+      jsonSchemaName: 'ai4cad_plan',
+      jsonSchema: { type: 'object' },
+    });
+    assert.equal(result.attempts, 1);
+    assert.equal(mock.requests.length, 1);
+  } finally {
+    await mock.close();
+  }
+});
+
+test('chatJsonResilient: 401 不重试立即抛出', async () => {
+  const mock = await startMock([
+    { match: (m, p) => m === 'POST' && p === '/v1/chat/completions', handle: status(401, { error: { message: 'bad key' } }) },
+  ]);
+  try {
+    await assert.rejects(
+      chatJsonResilient(makeConfig(mock.url), 'mock-model', {
+        system: 'sys',
+        user: 'usr',
+        jsonSchemaName: 'ai4cad_plan',
+        jsonSchema: { type: 'object' },
+      }),
+      (err: unknown) => err instanceof LlmError && err.status === 401
+    );
+    assert.equal(mock.requests.length, 1);
+  } finally {
+    await mock.close();
+  }
+});
+
+test('chatJsonResilient: 重试预算耗尽（retries=1，连续塌缩）→ 抛出', async () => {
+  const mock = await startMock([
+    {
+      match: (m, p) => m === 'POST' && p === '/v1/chat/completions',
+      handle: chatContent('????????????????'),
+    },
+  ]);
+  try {
+    await assert.rejects(
+      chatJsonResilient(makeConfig(mock.url), 'mock-model', {
+        system: 'sys',
+        user: 'usr',
+        jsonSchemaName: 'ai4cad_plan',
+        jsonSchema: { type: 'object' },
+      }, 1),
+      (err: unknown) => err instanceof LlmError && err.phase === 'empty'
+    );
+    assert.equal(mock.requests.length, 2);
+  } finally {
+    await mock.close();
+  }
 });
 
 test('chatJson: 端点不可达 → LlmError status=0 带指引', async () => {

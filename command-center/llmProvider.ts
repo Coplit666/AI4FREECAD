@@ -272,6 +272,57 @@ export function parseModelJson(content: string): unknown {
   throw new LlmError(502, 'parse', '模型输出不是合法 JSON，无法生成执行计划。');
 }
 
+/** 塌缩签名（qwen3.5 DeltaNet 随机退化，见 README 踩坑记录）：
+ *  空 content / 单字符（?）刷屏 / 完全不含 JSON 特征的花括号。 */
+export function isDegenerateContent(content: string): boolean {
+  const t = content.trim();
+  if (t.length === 0) return true;
+  if (/^[?？]{8,}$/.test(t)) return true;
+  if (!t.includes('{') && !t.includes('[')) return true;
+  return false;
+}
+
+const RETRYABLE_HTTP = new Set([0, 400, 408, 422, 500, 502, 503, 504]);
+
+/** 塌缩自愈（F1）：chatJson 外层重试 ≤ retries 次（退避 2s/8s）。
+ *  重试仅针对塌缩类失败（退化内容 / 空内容 / 网络与瞬态上游错误）；
+ *  鉴权(401/403)、端点不存在(404)、限流(429) 立即抛出不重试。 */
+export async function chatJsonResilient(
+  config: LlmConfig,
+  model: string,
+  req: ChatJsonRequest,
+  retries = 2
+): Promise<ChatJsonResult & { attempts: number }> {
+  const backoffs = [2000, 8000];
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= retries + 1; attempt++) {
+    let result: ChatJsonResult;
+    try {
+      result = await chatJson(config, model, req);
+    } catch (err: unknown) {
+      lastError = err;
+      const retryable =
+        err instanceof LlmError
+          ? err.status === 0 ||
+            err.phase === 'empty' ||
+            err.phase === 'parse' ||
+            (err.phase === 'request' && RETRYABLE_HTTP.has(err.status))
+          : true;
+      if (!retryable || attempt > retries) throw err;
+      await new Promise((r) => setTimeout(r, backoffs[Math.min(attempt - 1, backoffs.length - 1)]));
+      continue;
+    }
+    if (isDegenerateContent(result.content)) {
+      lastError = new LlmError(502, 'empty', '模型返回了退化内容（塌缩签名）。');
+      if (attempt > retries) throw lastError;
+      await new Promise((r) => setTimeout(r, backoffs[Math.min(attempt - 1, backoffs.length - 1)]));
+      continue;
+    }
+    return { ...result, attempts: attempt };
+  }
+  throw lastError ?? new LlmError(502, 'request', 'LLM 请求失败。');
+}
+
 function authHeaders(config: LlmConfig): Record<string, string> {
   return config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {};
 }

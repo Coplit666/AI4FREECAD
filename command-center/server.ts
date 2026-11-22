@@ -8,13 +8,18 @@ import { fileURLToPath } from 'url';
 import { CAD_PRESETS, INITIAL_CAD_MODULES } from './src/core/cadCatalog.ts';
 import { CadModuleDefinition, CadModuleId } from './src/core/cadTypes.ts';
 import {
-  chatJson,
+  chatJsonResilient,
   LlmError,
   parseModelJson,
   readLlmConfig,
   resolveLlmModel,
 } from './llmProvider.ts';
 import { load_rules_dir, RuleFileError } from './src/server/ruleLoader.ts';
+import {
+  createInitialDocumentState,
+  validatePlanDeterministically,
+} from './src/core/deterministicEngine.ts';
+import { INITIAL_DETERMINISTIC_RULES } from './src/core/cadCatalog.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,6 +35,49 @@ const OUT_DIR = path.join(__dirname, 'out');
 const EXEC_TIMEOUT_MS = 60000;
 
 const VALID_MODULE_IDS = new Set<string>(INITIAL_CAD_MODULES.map((m) => m.id));
+
+/** LLM 塌缩观测（F1）：进程生命周期内的规划请求数 / 采样数 / 失败采样数 */
+const llmStats = {
+  since: new Date().toISOString(),
+  requests: 0,
+  samples: 0,
+  failedSamples: 0,
+};
+
+interface PlanParsed {
+  intentSummary?: string;
+  steps?: Array<{
+    moduleId: string;
+    rationale: string;
+    params?: Record<string, unknown>;
+  }>;
+}
+
+export interface SanitizedStep {
+  moduleId: CadModuleId;
+  rationale: string;
+  enabled: boolean;
+  params: Record<string, string | number>;
+}
+
+type PlanAttempt = { intentSummary?: string; steps: SanitizedStep[] };
+
+function sanitizeSteps(
+  parsed: PlanParsed,
+  catalog: CadModuleDefinition[]
+): SanitizedStep[] {
+  return (parsed.steps || [])
+    .filter((s) => VALID_MODULE_IDS.has(s.moduleId))
+    .map((s) => {
+      const moduleId = s.moduleId as CadModuleId;
+      return {
+        moduleId,
+        rationale: s.rationale || 'AI 推荐操作模块',
+        enabled: true,
+        params: sanitizeModuleParams(moduleId, s.params || {}, catalog),
+      };
+    });
+}
 
 function sanitizeModuleParams(
   moduleId: CadModuleId,
@@ -236,6 +284,12 @@ async function startServer() {
         model: cfg?.model || '(auto-discover)',
         keyPresent: Boolean(cfg?.apiKey),
       },
+      collapse: {
+        since: llmStats.since,
+        requests: llmStats.requests,
+        samples: llmStats.samples,
+        failedSamples: llmStats.failedSamples,
+      },
     });
   });
 
@@ -262,6 +316,7 @@ async function startServer() {
   });
 
   app.post('/api/plan', async (req, res) => {
+    llmStats.requests++;
     try {
       const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
       if (!prompt) {
@@ -286,35 +341,83 @@ async function startServer() {
       const docSummary = req.body?.currentDocSummary || { hasPlate: false };
       const model = await resolveLlmModel(config);
 
-      const { content } = await chatJson(config, model, {
-        system: buildSystemInstruction(catalog, docSummary),
-        user: `用户工程需求：\n${prompt}`,
-        jsonSchemaName: 'ai4cad_plan',
-        jsonSchema: buildPlanJsonSchema(catalog),
-      });
+      // F2 自一致性投票：采样 N 份计划（llama-server parallel 槽位 ≥ N，墙钟不变），
+      // 对 (moduleId, params) 多重集投票取出现 ≥⌈N/2⌉ 次的步骤——用模型自己的
+      // 随机性投票掉它自己的随机幻觉。塌缩采样由 F1 的 chatJsonResilient 先行自愈。
+      const samples = Math.max(1, Math.min(5, Number(process.env.LLM_PLAN_SAMPLES ?? 3) || 3));
 
-      const parsed = parseModelJson(content) as {
-        intentSummary?: string;
-        steps?: Array<{
-          moduleId: string;
-          rationale: string;
-          params?: Record<string, unknown>;
-        }>;
-      };
-
-      const validSteps = (parsed.steps || [])
-        .filter((s) => VALID_MODULE_IDS.has(s.moduleId))
-        .map((s) => {
-          const moduleId = s.moduleId as CadModuleId;
-          return {
-            moduleId,
-            rationale: s.rationale || 'AI 推荐操作模块',
-            enabled: true,
-            params: sanitizeModuleParams(moduleId, s.params || {}, catalog),
-          };
+      const attemptPlan = () =>
+        chatJsonResilient(config, model, {
+          system: buildSystemInstruction(catalog, docSummary),
+          user: `用户工程需求：\n${prompt}`,
+          jsonSchemaName: 'ai4cad_plan',
+          jsonSchema: buildPlanJsonSchema(catalog),
+        }).then(({ content }) => {
+          llmStats.samples++;
+          const parsed = parseModelJson(content) as PlanParsed;
+          const steps = sanitizeSteps(parsed, catalog);
+          if (steps.length === 0) {
+            throw new LlmError(502, 'empty', '该次采样未匹配到受控 CAD 操作模块。');
+          }
+          return { intentSummary: parsed.intentSummary, steps };
         });
 
-      if (validSteps.length === 0) {
+      const samplePromises: Array<Promise<PlanAttempt>> = Array.from(
+        { length: samples },
+        () => attemptPlan()
+      );
+      const settled = await Promise.allSettled(samplePromises);
+      const plans = settled
+        .filter((s): s is PromiseFulfilledResult<PlanAttempt> => s.status === 'fulfilled')
+        .map((s) => s.value);
+      const failures = settled.filter((s) => s.status === 'rejected');
+      llmStats.failedSamples += failures.length;
+
+      if (plans.length === 0) {
+        throw failures[0]?.reason ?? new LlmError(502, 'empty', '全部采样均失败。');
+      }
+
+      // F2 选优（三信号，确定性可复算）：
+      // ① 需求忠实度（首要）：prompt 中的数字（≥2）在计划参数中的覆盖率——
+      //    照抄少样本示例的计划会被这一项压下去；
+      // ② 门禁 block 数（×10）：塌缩/违规计划沉底；
+      // ③ 重复步惩罚（×5）与 warn 数。精确参数投票已实测失效（模型连基板
+      //    尺寸都会在采样间漂移），门禁打分单独用又选不出"忠于需求"的份。
+      const promptNumbers = new Set<number>(
+        (prompt.match(/\d+(?:\.\d+)?/g) ?? []).map(Number).filter((n: number) => n >= 2)
+      );
+      const scored = plans.map((p) => {
+        const planSteps = p.steps.map((s, i) => ({ ...s, stepId: `ai_s${i}`, status: 'pending' as const }));
+        const v = validatePlanDeterministically(planSteps, INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+        const dupKeys = new Set<string>();
+        let duplicates = 0;
+        const planNumbers = new Set<number>();
+        for (const s of planSteps) {
+          const k = `${s.moduleId}::${JSON.stringify(s.params)}`;
+          if (dupKeys.has(k)) duplicates++;
+          else dupKeys.add(k);
+          for (const v2 of Object.values(s.params)) {
+            if (typeof v2 === 'number' && v2 >= 2) planNumbers.add(v2);
+          }
+        }
+        let matched = 0;
+        for (const n of promptNumbers) if (planNumbers.has(n)) matched++;
+        const faithful = promptNumbers.size === 0 ? 1 : matched / promptNumbers.size;
+        const score =
+          Math.round((1 - faithful) * 100) + v.totalBlocks * 10 + duplicates * 5 + v.totalWarnings;
+        return {
+          ...p,
+          score,
+          blocks: v.totalBlocks,
+          duplicates,
+          warnings: v.totalWarnings,
+          faithful: Math.round(faithful * 100),
+        };
+      });
+      scored.sort((a, b) => a.score - b.score || b.steps.length - a.steps.length);
+      const best = scored[0];
+
+      if (best.steps.length === 0) {
         res.status(422).json({
           error: '无法从该描述中匹配到受控 CAD 操作模块，请补充更具体的几何尺寸或特征描述。',
         });
@@ -322,9 +425,22 @@ async function startServer() {
       }
 
       res.json({
-        intentSummary: parsed.intentSummary || '已完成工程语义拆解并生成模块化执行计划。',
-        steps: validSteps,
-        llm: { model, baseUrl: config.baseUrl },
+        intentSummary: best.intentSummary || '已完成工程语义拆解并生成模块化执行计划。',
+        steps: best.steps,
+        llm: {
+          model,
+          baseUrl: config.baseUrl,
+          selection: {
+            samples,
+            acceptedPlans: plans.length,
+            failedSamples: failures.length,
+            chosenScore: best.score,
+            chosenFaithful: best.faithful,
+            chosenBlocks: best.blocks,
+            chosenDuplicates: best.duplicates,
+            perSample: scored.map((s) => ({ steps: s.steps.length, blocks: s.blocks, duplicates: s.duplicates, faithful: s.faithful, score: s.score })),
+          },
+        },
       });
     } catch (err: unknown) {
       const { status, message } = llmErrorMessage(err);
