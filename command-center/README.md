@@ -182,3 +182,24 @@ curl http://localhost:3000/api/health
     四角启发+缺省边距 / 双孔双槽 mega 组合）plan→gate(0 拦截)→exec(6/9/7 实体)
     →改图单→ir2dxf 对账 6/6、9/9、7/7 全绿→DXF 三件套落盘；
     /api/health skeletonHits/skeletonMisses 观测 live
+- **M-H 引擎词汇表扩展（2026-11-22 规划并当日收官）** ✅ 收官（H1~H3 全落地）
+  词汇表从 7 个可执行模块扩到 10 个：圆周孔阵(PCD)/矩形口袋腔/沉头孔（详见 `../HANDOFF.md`）：
+  - **H1 ARRAY_PCD_HOLES 圆周孔阵** ✅：孔位 2π/N 精确均分（起始角 +X），数量域 2-24、
+    PCD>孔径、包络壁厚门禁；骨架双向语式（"分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔" /
+    "圆周均布 8x Ø6mm 定位孔，PCD160"）；实体=普通圆（role 复用）→ Python 双包零改动；
+    顺带修复 skeletonParser 全部 `${DIA}?` 组合量词绑定陷阱（`?` 绑到内层 `\s*` 使直径
+    符号变必需——"开 28 的孔"/"PCD160" 无符号句式自 F4 起一直静默失配）
+  - **H2 CUT_RECT_POCKET 矩形口袋腔** ✅：唯一新实体 kind `pocket`（与 plate 同形，
+    x/y=左下角、r=0 LWPOLYLINE）——视口虚线描边/改图单签名/ir2dxf 六类白名单/
+    dxf2ir 矩形按图层分流（`PLATE_LAYERS={CAD_OUTLINE}` 外轮廓层→plate、其余层→pocket）；
+    ir2dxf+dxf2ir bump 0.2.0；对账复用 lwpolyline_signature 零改动；跨栈往返零差异；
+    图层复用 CAD_SLOTS（五层标准不动）
+  - **H3 CUT_COUNTERBORE 沉头孔** ✅：同心双圆复合（counterbore_face 大径 +
+    counterbore_pilot 小径，role 扩展不进签名）→ Python 双包零改动、往返天然成立；
+    径序门禁（沉头径>通孔径）；骨架三类语式含 M 公称通孔变体 + 沉头占用段参与主孔去重
+    （"中心钻 Ø20 沉头孔"只出沉头步）
+  - **骨架偏移取法统一**：槽/口袋腔升级为坐标前缀并入匹配段+段重叠去重（与主孔/PCD
+    同款）——修复槽的双坐标子句丢 X 缺陷（"在 X=-40，Y=30 处"内含逗号）
+  - **验收读数**：npm 124/124；pytest ir2dxf 34 + dxf2ir 16；浏览器三类新特性全链
+    plan→gate(0 拦截)→exec(12/7/7 实体)→改图单→ir2dxf 对账 12/12、7/7、7/7 全绿→
+    DXF 落盘；SESSION_VERSION 1→2（catalog 扩展防旧会话掩盖新模块）

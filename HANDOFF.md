@@ -11,11 +11,11 @@ AI4freeCAD 支线（`command-center/`）M-A~M-E 已全部落地并验证。**用
     best-of-N 三信号选优（F2，设计经实测修正）、重复步徽标+一键应用建议值（F3）、
     确定性骨架解析器（F4，**验收标准达成**：2.08s 全链、门禁 0 拦截、ir2dxf 对账 9/9、
     零塌缩零幻觉，9bdec58）
-  - 载体四件入库：`dxfrt 0.1.0`（M6）/ `retreg 0.1.0`（C8/D18）/ `ir2dxf 0.1.0`（IR→DXF）/ `dxf2ir 0.1.0`（DXF→IR 装载，模板约束识别 + 往返不变量判据）
-  - 测试读数：npm 58/58（`cd command-center && npm test`）；pytest ir2dxf 28、dxf2ir 14（`.venv/Scripts/python.exe -m pytest <包>/tests -q`）
+  - 载体四件入库：`dxfrt 0.1.0`（M6）/ `retreg 0.1.0`（C8/D18）/ `ir2dxf 0.2.0`（IR→DXF，六类实体）/ `dxf2ir 0.2.0`（DXF→IR 装载，六类模板识别 + 往返不变量判据）
+  - 测试读数：npm 124/124（`cd command-center && npm test`）；pytest ir2dxf 34、dxf2ir 16（`.venv/Scripts/python.exe -m pytest <包>/tests -q`，两包分开跑）
   - 浏览器实测 ✓：改图单渲染（规则指纹 4dd50542… 与登记一致）、装载 DXF 按钮、持久化恢复（IAB 页 localhost:3008）
 - **进行中**
-  - （无——M-G 已收官，下一步等用户拍板 M-H 或其他方向）
+  - （无——M-H 已收官，下一步等用户拍板）
 - **未开始**
   - ~~换 `qwen3-4b-instruct-2507` 后的重验~~ **用户否决（2026-11-22）：不再下载新模型，qwen3.5-9b 固定**；收益评估存档于对话与记忆，若未来上游 GDN kernel 修稳（见 README 踩坑记录上游 issue 链）可重启此路
   - M-H 引擎词汇表扩展（圆周孔阵/沉孔/pocket）——等 G3 miss 观测数据指认需求
@@ -29,15 +29,32 @@ AI4freeCAD 支线（`command-center/`）M-A~M-E 已全部落地并验证。**用
 - 确定性门禁兜底：塌缩期垃圾计划零落图（复演：`cd command-center && npx tsx scripts/plan-gate-check.mts ../_demo/cc-e2e/qwen.plan.fewshot.json`）
 - git log 中文偶发终端码页乱码——显示问题，`git show --format=%s` 核过存储正确
 
-## 下一步路线（M-H 候选：引擎词汇表扩展，等 G3 数据说话；2026-11-22 M-G 收官后待拍板）
+## 下一步路线（2026-11-22 M-H 收官后，待用户拍板）
 
-- **M-H 候选**：引擎词汇表扩展——圆周孔阵（PCD）/沉头孔/pocket 腔，动五处
-  （cadCatalog/deterministicEngine/规则 YAML/ir2dxf/dxf2ir）；让 /api/health 的
-  skeletonMisses 原因分布指认需求后再排
-- **备选**：交付打磨（一键启动双服务 bat、部署文档、示例库）；主仓 E7/材料表
-  （用户已拍板暂缓）
+- **候选**：交付打磨（一键启动双服务 bat、部署文档、示例库、预设扩展——三个预设暂未用新模块）；
+  主仓 E7/材料表（用户已拍板暂缓，动前先刷新 reference/ 快照）
+- **词汇表后续候选**（等 skeletonMisses 数据）：圆周孔阵起点角参数化、异形孔阵、
+  倒圆口袋腔（dxf2ir 倒圆矩形分流）
 
 ## 已完成路线存档
+
+- **M-H 引擎词汇表扩展（2026-11-22 规划并当日收官，用户拍板全做三个）**：
+  词汇表 7→10 个可执行模块，提交链 7fa4a9f（H1 PCD）→ d51eeec（H2 pocket）→
+  a80c79e（H3 沉头孔）。**架构三层分级**：①PCD/沉头孔不新增实体 kind（PCD 孔=普通圆
+  role 复用；沉头孔=同心双圆 role 扩 counterbore_face/pilot 不进签名）→ Python 双包
+  零源码改动；②pocket 新 kind 与 plate 同形（x/y=左下角、r=0 LWPOLYLINE）→ ir2dxf
+  六类白名单+转录+签名三分支、dxf2ir 矩形按 PLATE_LAYERS={CAD_OUTLINE} 图层分流、
+  双包 bump 0.2.0，对账/往返零改动；③规则沿用槽先例（引擎内部块
+  RULE_PCD/POCKET/COUNTERBORE_GEOMETRY），孔径域复用 YAML 驱动的
+  RULE_HOLE_DIAMETER_RANGE → 零 YAML 改动（条文 6→6 闸门不动）。
+  **实测揪出并修复三类真 bug**：①skeletonParser 全部 `${DIA}?` 组合量词绑定陷阱
+  （? 绑到内层 \s* 使直径符号变必需，无符号句式自 F4 起静默失配——H1 撞出）；
+  ②"矩形口袋腔"双前缀复合名词断层（可选组只容一个 token——浏览器实测撞出）；
+  ③槽的双坐标子句丢 X（"在 X=-40，Y=30 处"内含逗号）——槽/口袋腔统一升级为
+  坐标前缀并入匹配段+段重叠去重（与主孔/PCD 同款）。SESSION_VERSION 1→2。
+  验收：npm 124/124；pytest ir2dxf 34 + dxf2ir 16；CLI 跨栈往返零差异
+  （pocket 装载→导出→再装载）；浏览器三类新特性全链对账 12/12、7/7、7/7 全绿
+  DXF 落盘。语料 35→47 条（H1×6 / H2×6 / H3×5）
 
 - **M-G 骨架泛化（2026-11-22 规划并当日收官）**：G0 文档同步 → G1 黄金语料库
   （`src/server/skeletonCorpus.ts` 35 条四桶 + runner 自检）→ G2 四桶独立提交
