@@ -148,6 +148,31 @@ export interface CadCenterlineEntity {
   sourceStepId: string;
 }
 
+/** 单行文本注释（M-I/I1）：x/y=插入点（基线左端），height=字高（图形单位），content 非空。
+ *  工艺流程图的构筑物名称/编号/水质指标全靠它表达。 */
+export interface CadTextEntity {
+  id: string;
+  kind: 'text';
+  layer: string;
+  x: number;
+  y: number;
+  height: number;
+  content: string;
+  sourceStepId: string;
+}
+
+/** 通用直线段（M-I/I1）：管线原语（CAD_PIPE 层）等；centerline 是 CENTER 线型的线类特例 */
+export interface CadLineEntity {
+  id: string;
+  kind: 'line';
+  layer: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  sourceStepId: string;
+}
+
 export interface CadDimensionEntity {
   id: string;
   kind: 'dimension';
@@ -168,6 +193,8 @@ export type CadEntity =
   | CadSlotEntity
   | CadPocketEntity
   | CadCenterlineEntity
+  | CadLineEntity
+  | CadTextEntity
   | CadDimensionEntity;
 
 export interface CadCommandEntry {

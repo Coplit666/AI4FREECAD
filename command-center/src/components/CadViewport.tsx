@@ -108,6 +108,10 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
         return `矩形口袋腔 ${entity.width}×${entity.height} mm @ 中心 (${entity.x + entity.width / 2}, ${entity.y + entity.height / 2})`;
       case 'centerline':
         return `基准中心线 (${entity.x1}, ${entity.y1}) → (${entity.x2}, ${entity.y2})`;
+      case 'line':
+        return `管线段 (${entity.x1}, ${entity.y1}) → (${entity.x2}, ${entity.y2})`;
+      case 'text':
+        return `文本 "${entity.content}" @ (${entity.x}, ${entity.y})`;
       case 'dimension':
         return `外廓标注 ${entity.label} (${entity.axis === 'horizontal' ? '水平' : '垂直'})`;
     }
@@ -367,6 +371,60 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     }}
                     className="cursor-pointer"
                   />
+                );
+              }
+
+              // 通用直线段（管线）：实线、随层色（与 centerline 的点划线区分）
+              if (entity.kind === 'line') {
+                return (
+                  <line
+                    key={entity.id}
+                    x1={entity.x1}
+                    y1={entity.y1}
+                    x2={entity.x2}
+                    y2={entity.y2}
+                    stroke={strokeColor}
+                    strokeWidth={isSelected ? 1.6 : 1.0}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setSelectedEntityId(entity.id);
+                    }}
+                    className="cursor-pointer"
+                  />
+                );
+              }
+
+              // 单行文本：SVG Y 轴已翻转（scale(1,-1)），文字需再翻回避免镜像
+              if (entity.kind === 'text') {
+                return (
+                  <g key={entity.id} className="cursor-pointer">
+                    <text
+                      x={entity.x}
+                      y={-entity.y - entity.height / 3}
+                      transform="scale(1, -1)"
+                      fill={strokeColor}
+                      fontSize={Math.max(entity.height * 0.35, 6)}
+                      fontFamily="JetBrains Mono, monospace"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setSelectedEntityId(entity.id);
+                      }}
+                    >
+                      {entity.content}
+                    </text>
+                    {/* 不可见的命中区域（文字本身命中框太小） */}
+                    <rect
+                      x={entity.x}
+                      y={entity.y}
+                      width={Math.max(entity.content.length * entity.height * 0.35, 20)}
+                      height={entity.height}
+                      fill="transparent"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setSelectedEntityId(entity.id);
+                      }}
+                    />
+                  </g>
                 );
               }
 

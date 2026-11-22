@@ -33,6 +33,15 @@ export function entitySignature(e: CadEntity): string {
         ].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
         return { p };
       }
+      case 'line': {
+        const p = [
+          [e.x1, e.y1],
+          [e.x2, e.y2],
+        ].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        return { p };
+      }
+      case 'text':
+        return { x: e.x, y: e.y, h: e.height, c: e.content };
       case 'dimension':
         return { axis: e.axis, x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, offset: e.offset };
     }
@@ -52,6 +61,10 @@ export function entitySummary(e: CadEntity): string {
       return `矩形口袋腔 ${e.width}×${e.height} mm @ 中心 (${e.x + e.width / 2}, ${e.y + e.height / 2})`;
     case 'centerline':
       return `中心线 (${e.x1}, ${e.y1}) → (${e.x2}, ${e.y2})`;
+    case 'line':
+      return `管线段 (${e.x1}, ${e.y1}) → (${e.x2}, ${e.y2})`;
+    case 'text':
+      return `文本 "${e.content}" @ (${e.x}, ${e.y})`;
     case 'dimension':
       return `外廓标注 ${e.label}（${e.axis === 'horizontal' ? '水平' : '垂直'}）`;
   }

@@ -48,6 +48,9 @@ def actual_signatures(doc) -> Counter:
         elif etype == "DIMENSION":
             measurement = entity.get_measurement()
             sigs[("DIMENSION", layer, round(measurement, 3))] += 1
+        elif etype == "TEXT":
+            sigs[("TEXT", layer, round(entity.dxf.insert.x, 6), round(entity.dxf.insert.y, 6),
+                  round(entity.dxf.height, 6), entity.dxf.text)] += 1
         else:
             sigs[("OTHER", etype, layer)] += 1
     return sigs

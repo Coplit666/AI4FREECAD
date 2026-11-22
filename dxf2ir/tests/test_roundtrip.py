@@ -25,6 +25,12 @@ def _sig(e: dict) -> tuple:
     if e["kind"] == "centerline":
         p = sorted([(round(e["x1"], 6), round(e["y1"], 6)), (round(e["x2"], 6), round(e["y2"], 6))])
         return ("centerline", e["layer"], p[0], p[1])
+    if e["kind"] == "line":
+        p = sorted([(round(e["x1"], 6), round(e["y1"], 6)), (round(e["x2"], 6), round(e["y2"], 6))])
+        return ("line", e["layer"], p[0], p[1])
+    if e["kind"] == "text":
+        return ("text", e["layer"], round(e["x"], 6), round(e["y"], 6),
+                round(e["height"], 6), e["content"])
     m = abs(e["x2"] - e["x1"]) if e["axis"] == "horizontal" else abs(e["y2"] - e["y1"])
     return ("dimension", e["layer"], e["axis"], round(m, 3))
 
@@ -68,6 +74,25 @@ def test_loaded_ir_passes_ir2dxf_schema_gate(servo_ir: dict, tmp_path) -> None:
     # parse 会做全量校验并附 census；坏 IR 在这里就炸
     parsed = ir_mod.parse(json.loads(json.dumps(ir2)))
     assert parsed["census"] == {"centerline": 2, "circle": 5, "dimension": 2, "plate": 1}
+
+
+def test_text_and_line_roundtrip_zero_diff(servo_ir: dict, tmp_path) -> None:
+    """含 text/line 的 IR 往返：装载→导出→再装载逐实体签名零差异（M-I/I1 判据）。"""
+    ir = copy.deepcopy(servo_ir)
+    ir["layers"].append({"name": "CAD_PIPE", "color": "#22D3EE", "lineType": "CONTINUOUS", "visible": True})
+    ir["entities"].append({
+        "id": "note_1", "kind": "text", "layer": "CAD_DIM",
+        "x": 100, "y": 200, "height": 300, "content": "COD ≤ 80",
+    })
+    ir["entities"].append({
+        "id": "pipe_1", "kind": "line", "layer": "CAD_PIPE",
+        "x1": 0, "y1": 0, "x2": 4000, "y2": 0,
+    })
+    dxf = tmp_path / "t.dxf"
+    _to_dxf(ir, dxf)
+    ir2, report = extract(__import__("ezdxf").readfile(str(dxf)))
+    assert report["unrecognized"] == []
+    assert sorted(map(_sig, ir2["entities"])) == sorted(map(_sig, ir["entities"]))
 
 
 def test_pocket_roundtrip_zero_diff(servo_ir: dict, tmp_path) -> None:

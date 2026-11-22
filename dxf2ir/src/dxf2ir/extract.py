@@ -1,11 +1,13 @@
 """DXF → 受控 IR 提取（模板约束识别，fail-closed）。
 
-识别范围刻意收窄：只认 IR 六类受控实体的确定性形状。
+识别范围刻意收窄：只认 IR 八类受控实体的确定性形状。
 - CIRCLE → circle
 - 闭合 LWPOLYLINE：矩形（4 顶点无凸度）→ 按图层分流——外轮廓层（PLATE_LAYERS）上
   是 plate，其余层是减料口袋腔 pocket（M-H/H2 模板约定）；倒圆矩形（8 顶点 4 个
   tan22.5° 凸度）→ plate；胶囊槽（4 顶点 2 个 ±1 凸度）→ slot；轴对齐是硬前置；其余形状一律不认
-- LINE → centerline，**仅当所在图层线型为 CENTER**（线型随层的登记惯例）；其余图层不认
+- LINE → 按图层分流：线型为 CENTER（线型随层的登记惯例）→ centerline；
+  管线层（PIPE_LAYERS，M-I/I1 模板约定）→ line 管线段；其余图层不认
+- TEXT → 单行水平文本 text（rotation≈0、内容非空）；旋转文本/空文本不认
 - DIMENSION 线性（dimtype&7==0，角度 0/90）→ dimension；其余类型/角度不认
 - 认不出的实体按 (类型×图层) 聚合进报告，附 handle——一条不丢，明说不猜（主仓 M6 口径）
 - 图层：基建层（0/Defpoints/* 前缀）不进 IR；其上的实体也按不识别处理；
@@ -25,6 +27,8 @@ LINE_TYPES = ("CONTINUOUS", "CENTER", "DASHED")
 INFRASTRUCTURE_LAYERS = {"0", "Defpoints"}
 # 基板外轮廓层清单（模板约定）：这些层上的锐角矩形 = plate，其余层 = pocket 口袋腔
 PLATE_LAYERS = {"CAD_OUTLINE"}
+# 管线层清单（M-I/I1 模板约定）：这些层上的直线 = 工艺管线段 line（与 CENTER 线型→centerline 正交）
+PIPE_LAYERS = {"CAD_PIPE"}
 
 BULGE_90 = math.tan(math.pi / 8)  # 90° 圆弧凸度（倒圆矩形的角弧）
 COORD_TOL = 1e-6
@@ -279,7 +283,45 @@ def extract_entity(entity, layer_linetypes: dict[str, str]) -> tuple[dict | None
                 },
                 None,
             )
-        return None, "非 CENTER 图层上的直线（可能是轮廓/构造线，不猜）"
+        if layer in PIPE_LAYERS:
+            # 管线层上的直线 = 工艺管线段 line（M-I/I1 模板约定，与 CENTER→centerline 正交）
+            s, e = _fmt_xy(entity.dxf.start), _fmt_xy(entity.dxf.end)
+            return (
+                {
+                    "id": _poly_id("pipe", handle),
+                    "kind": "line",
+                    "layer": layer,
+                    "x1": s[0],
+                    "y1": s[1],
+                    "x2": e[0],
+                    "y2": e[1],
+                    "sourceStepId": SOURCE,
+                },
+                None,
+            )
+        return None, "非 CENTER/管线图层上的直线（可能是轮廓/构造线，不猜）"
+    if etype == "TEXT":
+        # 单行水平文本 → text（旋转非零/空内容不认，如实列账）
+        content = (entity.dxf.text or "").strip()
+        rotation = entity.dxf.rotation
+        if not content:
+            return None, "空文本"
+        if abs(rotation % 360) > COORD_TOL and abs(rotation % 360 - 360) > COORD_TOL:
+            return None, f"旋转文本（rotation={round(rotation, 3)}°）不在受控清单"
+        ins = entity.dxf.insert
+        return (
+            {
+                "id": _poly_id("text", handle),
+                "kind": "text",
+                "layer": layer,
+                "x": round(ins.x, 6),
+                "y": round(ins.y, 6),
+                "height": round(entity.dxf.height, 6),
+                "content": content,
+                "sourceStepId": SOURCE,
+            },
+            None,
+        )
     if etype == "DIMENSION":
         return extract_dimension(entity, handle)
     return None, f"IR 无此类型的受控形状"

@@ -45,6 +45,14 @@ def build(ir: dict):
             msp.add_lwpolyline(pts, format="xyb", close=True, dxfattribs=dxfattribs)
         elif kind == "centerline":
             msp.add_line((entity["x1"], entity["y1"]), (entity["x2"], entity["y2"]), dxfattribs=dxfattribs)
+        elif kind == "line":
+            msp.add_line((entity["x1"], entity["y1"]), (entity["x2"], entity["y2"]), dxfattribs=dxfattribs)
+        elif kind == "text":
+            # 单行文本：insert=基线左端（与 IR x/y 同口径），字高为图形单位绝对值
+            msp.add_text(
+                entity["content"],
+                dxfattribs={**dxfattribs, "height": entity["height"], "insert": (entity["x"], entity["y"])},
+            )
         elif kind == "dimension":
             horizontal = entity["axis"] == "horizontal"
             if horizontal:
@@ -64,7 +72,7 @@ def build(ir: dict):
             )
             dim.render()
         else:  # ir.parse 已挡，这里守一道
-            raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控六类之内")
+            raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控八类之内")
 
     return doc, msp
 

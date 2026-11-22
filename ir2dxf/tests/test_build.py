@@ -71,3 +71,29 @@ def test_pocket_emits_sharp_rectangle_lwpolyline(servo_ir: dict) -> None:
     ys = [pt[1] for pt in pts]
     assert min(xs) == -40 and max(xs) == 40   # 80 宽
     assert min(ys) == -30 and max(ys) == 30   # 60 高
+
+
+def test_text_and_line_emission(servo_ir: dict) -> None:
+    """text/line 忠实转录：内容/插入点/字高与端点直通（M-I/I1）。"""
+    ir = parse(servo_ir)
+    ir["layers"].append({"name": "CAD_PIPE", "color": "#22D3EE", "lineType": "CONTINUOUS", "visible": True})
+    ir["entities"].append({
+        "id": "note_1", "kind": "text", "layer": "CAD_DIM",
+        "x": 100, "y": 200, "height": 300, "content": "COD ≤ 80",
+    })
+    ir["entities"].append({
+        "id": "pipe_1", "kind": "line", "layer": "CAD_PIPE",
+        "x1": 0, "y1": 0, "x2": 4000, "y2": 0,
+    })
+    _, msp = build(ir)
+    texts = [e for e in msp if e.dxftype() == "TEXT"]
+    assert len(texts) == 1
+    t = texts[0]
+    assert t.dxf.text == "COD ≤ 80"
+    assert (round(t.dxf.insert.x, 3), round(t.dxf.insert.y, 3)) == (100, 200)
+    assert round(t.dxf.height, 3) == 300
+    lines = [e for e in msp if e.dxftype() == "LINE" and e.dxf.layer == "CAD_PIPE"]
+    assert len(lines) == 1
+    ln = lines[0]
+    assert (round(ln.dxf.start.x, 3), round(ln.dxf.start.y, 3)) == (0, 0)
+    assert (round(ln.dxf.end.x, 3), round(ln.dxf.end.y, 3)) == (4000, 0)

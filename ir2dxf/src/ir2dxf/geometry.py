@@ -109,6 +109,12 @@ def entity_signature(entity: dict) -> tuple:
         return lwpolyline_signature(layer, pts, True)
     if kind == "centerline":
         return line_signature(layer, entity["x1"], entity["y1"], entity["x2"], entity["y2"])
+    if kind == "line":
+        return line_signature(layer, entity["x1"], entity["y1"], entity["x2"], entity["y2"])
+    if kind == "text":
+        # 文本签名钉内容+插入点+字高（内容即图数，一字之差即判红）
+        return ("TEXT", layer, round(entity["x"], COORD_DIGITS), round(entity["y"], COORD_DIGITS),
+                round(entity["height"], COORD_DIGITS), entity["content"])
     if kind == "dimension":
         return dimension_signature(layer, entity["axis"], entity["x1"], entity["y1"], entity["x2"], entity["y2"])
-    raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控六类之内")
+    raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控八类之内")

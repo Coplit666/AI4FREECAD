@@ -100,3 +100,39 @@ def test_pocket_geometry_drift_detected(servo_ir: dict, tmp_path) -> None:
     result = reconcile(dxf, parse(tampered))
     assert result["status"] == "red"
     assert len(result["missing"]) == 1 and len(result["extra"]) == 1
+
+
+def test_text_and_line_roundtrip_green(servo_ir: dict, tmp_path) -> None:
+    """含 text/line 的 IR → DXF → 回读对账全绿（M-I/I1）。"""
+    ir = copy.deepcopy(servo_ir)
+    ir["entities"].append({
+        "id": "note_1", "kind": "text", "layer": "CAD_DIM",
+        "x": 100, "y": 200, "height": 300, "content": "COD ≤ 80",
+    })
+    ir["entities"].append({
+        "id": "pipe_1", "kind": "line", "layer": "CAD_SLOTS",
+        "x1": 0, "y1": 0, "x2": 4000, "y2": 0,
+    })
+    dxf = tmp_path / "t.dxf"
+    _build_to_file(ir, dxf)
+    result = reconcile(dxf, parse(ir))
+    assert result["status"] == "green"
+    assert result["matched"] == 12
+    assert result["missing"] == [] and result["extra"] == []
+
+
+def test_text_content_drift_detected(servo_ir: dict, tmp_path) -> None:
+    """文本内容漂移即判红——内容即图数。"""
+    ir = copy.deepcopy(servo_ir)
+    ir["entities"].append({
+        "id": "note_1", "kind": "text", "layer": "CAD_DIM",
+        "x": 100, "y": 200, "height": 300, "content": "COD ≤ 80",
+    })
+    dxf = tmp_path / "td.dxf"
+    _build_to_file(ir, dxf)
+    tampered = copy.deepcopy(ir)
+    note = next(e for e in tampered["entities"] if e["id"] == "note_1")
+    note["content"] = "COD ≤ 60"  # 指标篡改
+    result = reconcile(dxf, parse(tampered))
+    assert result["status"] == "red"
+    assert len(result["missing"]) == 1 and len(result["extra"]) == 1

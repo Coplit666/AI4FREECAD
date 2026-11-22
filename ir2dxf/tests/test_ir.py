@@ -22,7 +22,7 @@ def test_bad_schema_prefix_rejected() -> None:
 def test_unknown_entity_kind_rejected(servo_ir: dict) -> None:
     bad = copy.deepcopy(servo_ir)
     bad["entities"].append({"id": "x", "kind": "freehand_spline", "layer": "CAD_OUTLINE"})
-    with pytest.raises(IrError, match="受控六类"):
+    with pytest.raises(IrError, match="受控八类"):
         parse(bad)
 
 
@@ -54,6 +54,47 @@ def test_pocket_undefined_layer_rejected(servo_ir: dict) -> None:
     })
     with pytest.raises(IrError, match="未定义图层"):
         parse(bad)
+
+
+def test_text_entity_accepted(servo_ir: dict) -> None:
+    ir = copy.deepcopy(servo_ir)
+    ir["entities"].append({
+        "id": "note_1", "kind": "text", "layer": "CAD_DIM",
+        "x": 0, "y": 120, "height": 300, "content": "COD ≤ 80 mg/L",
+    })
+    parsed = parse(ir)
+    assert parsed["census"]["text"] == 1
+
+
+def test_text_empty_content_rejected(servo_ir: dict) -> None:
+    bad = copy.deepcopy(servo_ir)
+    bad["entities"].append({
+        "id": "note_empty", "kind": "text", "layer": "CAD_DIM",
+        "x": 0, "y": 120, "height": 300, "content": "   ",
+    })
+    with pytest.raises(IrError, match="非空字符串"):
+        parse(bad)
+
+
+def test_text_zero_height_rejected(servo_ir: dict) -> None:
+    bad = copy.deepcopy(servo_ir)
+    bad["entities"].append({
+        "id": "note_zh", "kind": "text", "layer": "CAD_DIM",
+        "x": 0, "y": 120, "height": 0, "content": "标注",
+    })
+    with pytest.raises(IrError, match="字高"):
+        parse(bad)
+
+
+def test_line_entity_accepted(servo_ir: dict) -> None:
+    ir = copy.deepcopy(servo_ir)
+    ir["layers"].append({"name": "CAD_PIPE", "color": "#22D3EE", "lineType": "CONTINUOUS", "visible": True})
+    ir["entities"].append({
+        "id": "pipe_1", "kind": "line", "layer": "CAD_PIPE",
+        "x1": 0, "y1": 0, "x2": 4000, "y2": 0,
+    })
+    parsed = parse(ir)
+    assert parsed["census"]["line"] == 1
 
 
 def test_undefined_layer_reference_rejected(servo_ir: dict) -> None:

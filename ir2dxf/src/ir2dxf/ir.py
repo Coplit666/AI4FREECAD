@@ -2,7 +2,8 @@
 
 IR schema `ai4cad.deterministic.ir/v1` 由前端 AuditExportView 导出：
 {"schema", "layers": [{name,color,lineType,visible}], "entities": [...], "commandCount"}
-实体六类：plate / circle / slot / pocket / centerline / dimension，字段与前端 cadTypes.ts 一一对应。
+实体八类：plate / circle / slot / pocket / centerline / line / text / dimension，
+字段与前端 cadTypes.ts 一一对应。
 未知 kind、缺字段、非有限数值、越界几何一律 IrError——宁可拒收，不可带病出图。
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ IR_SCHEMA_PREFIX = "ai4cad.deterministic.ir/"
 
 LINE_TYPES = ("CONTINUOUS", "CENTER", "DASHED")
 ORIENTATIONS = ("horizontal", "vertical")
-ENTITY_KINDS = ("plate", "circle", "slot", "pocket", "centerline", "dimension")
+ENTITY_KINDS = ("plate", "circle", "slot", "pocket", "centerline", "line", "text", "dimension")
 
 
 class IrError(Exception):
@@ -79,7 +80,7 @@ def parse(data: object) -> dict:
             raise IrError("IR.entities 元素必须为对象")
         kind = entity.get("kind")
         if kind not in ENTITY_KINDS:
-            raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控六类之内")
+            raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控八类之内")
         layer = _str(entity, "layer", kind)
         if layer not in layer_names:
             raise IrError(f"实体 {entity.get('id', '?')} 引用未定义图层 {layer!r}")
@@ -104,6 +105,15 @@ def parse(data: object) -> dict:
             h = _num(entity, "height", kind)
             if w <= 0 or h <= 0:
                 raise IrError(f"口袋腔 {entity.get('id')} 宽高必须 > 0")
+        elif kind == "line":
+            for k in ("x1", "y1", "x2", "y2"):
+                _num(entity, k, kind)
+        elif kind == "text":
+            _num(entity, "x", kind)
+            _num(entity, "y", kind)
+            if _num(entity, "height", kind) <= 0:
+                raise IrError(f"文本 {entity.get('id')} 字高必须 > 0")
+            _str(entity, "content", kind)
         elif kind == "centerline":
             for k in ("x1", "y1", "x2", "y2"):
                 _num(entity, k, kind)

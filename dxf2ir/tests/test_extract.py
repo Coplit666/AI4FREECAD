@@ -83,6 +83,40 @@ def test_plain_rect_plate_and_vertical_capsule(tmp_path) -> None:
     assert report["unrecognized"] == []
 
 
+def test_text_and_pipe_line_recognition(servo_ir: dict) -> None:
+    """M-I/I1：单行水平文本 → text；CAD_PIPE 层直线 → line；旋转文本如实列账。"""
+    def extra(msp, doc) -> None:
+        doc.layers.add("CAD_PIPE", color=7)
+        msp.add_text("COD ≤ 80", dxfattribs={"layer": "CAD_DIM", "height": 300, "insert": (100, 200)})
+        msp.add_line((0, 0), (4000, 0), dxfattribs={"layer": "CAD_PIPE"})
+        msp.add_text("旋转文本", dxfattribs={"layer": "CAD_DIM", "height": 300, "insert": (0, 0), "rotation": 30})
+
+    ir, report = _extract_dxf(servo_ir, extra)
+    assert report["entities_imported"] == 12  # 原 10 + text + line
+    texts = [e for e in ir["entities"] if e["kind"] == "text"]
+    assert len(texts) == 1
+    assert texts[0]["content"] == "COD ≤ 80"
+    assert (texts[0]["x"], texts[0]["y"], texts[0]["height"]) == (100, 200, 300)
+    pipes = [e for e in ir["entities"] if e["kind"] == "line"]
+    assert len(pipes) == 1 and pipes[0]["layer"] == "CAD_PIPE"
+    assert (pipes[0]["x1"], pipes[0]["y1"], pipes[0]["x2"], pipes[0]["y2"]) == (0, 0, 4000, 0)
+    un = {(u["type"], u["layer"]): u for u in report["unrecognized"]}
+    assert un[("TEXT", "CAD_DIM")]["count"] == 1  # 旋转文本如实入账
+    assert "旋转" in un[("TEXT", "CAD_DIM")]["reason"]
+
+
+def test_plain_line_on_non_pipe_layer_not_recognized(servo_ir: dict) -> None:
+    """非管线层且非 CENTER 线型的直线依旧不猜（fail-closed 回归）。"""
+    def extra(msp, doc) -> None:
+        doc.layers.add("CAD_OTHER", color=7)
+        msp.add_line((0, 0), (10, 0), dxfattribs={"layer": "CAD_OTHER"})
+
+    ir, report = _extract_dxf(servo_ir, extra)
+    assert report["entities_imported"] == 10
+    un = {(u["type"], u["layer"]): u for u in report["unrecognized"]}
+    assert un[("LINE", "CAD_OTHER")]["count"] == 1
+
+
 def test_rect_layer_split_plate_vs_pocket(tmp_path) -> None:
     """M-H/H2 模板约定：锐角矩形按图层分流——CAD_OUTLINE 上是 plate，其余层是 pocket。"""
     doc = ezdxf.new("R2013", setup=True)
@@ -112,19 +146,20 @@ def test_rect_layer_split_plate_vs_pocket(tmp_path) -> None:
 def test_unrecognized_entities_are_listed_not_dropped(servo_ir: dict) -> None:
     def extra(msp, doc) -> None:
         msp.add_arc((0, 0), 20, 0, 90, dxfattribs={"layer": "CAD_HOLES"})       # 圆弧不认
-        msp.add_text("注释", dxfattribs={"layer": "CAD_DIM"})                     # 文本不认
-        msp.add_line((0, 0), (10, 10), dxfattribs={"layer": "CAD_HOLES"})        # 非 CENTER 层直线不猜
+        msp.add_text("注释", dxfattribs={"layer": "CAD_DIM"})                     # 水平单行文本：M-I/I1 起受控
+        msp.add_line((0, 0), (10, 10), dxfattribs={"layer": "CAD_HOLES"})        # 非 CENTER/管线层直线不猜
         msp.add_lwpolyline([(0, 0), (30, 10), (10, 30)], close=True, dxfattribs={"layer": "CAD_OUTLINE"})  # 非轴对齐
 
     ir, report = _extract_dxf(servo_ir, extra)
-    # 原有 10 实体照常识别，新增 4 个全部如实入账
-    assert report["entities_imported"] == 10
+    # 原有 10 实体 + 水平文本（新受控）照常识别，其余 3 个全部如实入账
+    assert report["entities_imported"] == 11
     un = {(u["type"], u["layer"]): u for u in report["unrecognized"]}
     assert un[("ARC", "CAD_HOLES")]["count"] == 1
-    assert un[("TEXT", "CAD_DIM")]["count"] == 1
     assert "不猜" in un[("LINE", "CAD_HOLES")]["reason"]
     assert un[("LWPOLYLINE", "CAD_OUTLINE")]["count"] == 1
-    assert len(ir["entities"]) == 10  # 识别面没被污染
+    assert ("TEXT", "CAD_DIM") not in un  # 文本已被识别，不再列账
+    assert sum(1 for e in ir["entities"] if e["kind"] == "text") == 1
+    assert len(ir["entities"]) == 11  # 识别面没被污染
 
 
 def test_non_center_linetype_degraded_with_note(servo_ir: dict) -> None:
