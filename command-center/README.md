@@ -1,10 +1,14 @@
-# AI4CAD Command Center
+# AI4CAD Command Center · 环保工艺 CAD
 
-AI4CAD 自动化控制台：自然语言需求解析 → 受控 CAD 操作模块编排 → **确定性规则引擎**执行 → 审计导出。
+**环保工艺专业方向（化工污水处理）**的 CAD 自动化控制台：自然语言工艺需求解析
+→ 受控 CAD 操作模块编排 → **确定性规则引擎**执行 → 审计导出。
+当前领域词汇：构筑物（池体框+名称）/工艺管线/注释文本/中心线/尺寸标注，
+首攻图纸类型为**工艺流程图（PFD）**；高程图/平面布置图为后续批次。
 
 > 哲学与主仓 ai4cad 一致：**AI 只出主意，确定性引擎干活**。LLM 输出一律不信任——
-> moduleId 白名单 + 参数消毒在服务端，几何边界校验（最小壁厚/倒圆极限/图层规范/网格吸附）
-> 在前端确定性引擎，执行全程留痕可回滚。
+> moduleId 白名单 + 参数消毒在服务端，几何边界校验（构筑物包络/文本字高域/管段长度/
+> 图层规范/模数吸附）在前端确定性引擎，执行全程留痕可回滚。
+> 领域转型记录：M-H 前为机械安装板语域（历史验收档案见路线段 M-A~M-H）。
 
 ## 架构
 
@@ -18,7 +22,7 @@ AI4CAD 自动化控制台：自然语言需求解析 → 受控 CAD 操作模块
               规则拦截（零落图）                  图纸状态 + AutoLISP 指令流 + 审计快照
 ```
 
-- `src/core/cadCatalog.ts` — 8 个 CAD 模块 + 6 条确定性规则 + 3 个工程预设
+- `src/core/cadCatalog.ts` — 6 个工艺 CAD 模块 + 5 条确定性规则 + 化工废水 PFD 预设
 - `src/core/deterministicEngine.ts` — 校验/执行/审计，纯函数，可用 `npm test` 单测
 - `llmProvider.ts` — 通用 **OpenAI 兼容** LLM 客户端（不绑定服务商，详见下表）
 - `server.ts` — Express：`/api/plan`（LLM 规划 + 白名单消毒）、`/api/health`（含 LLM 配置状态）
@@ -182,6 +186,22 @@ curl http://localhost:3000/api/health
     四角启发+缺省边距 / 双孔双槽 mega 组合）plan→gate(0 拦截)→exec(6/9/7 实体)
     →改图单→ir2dxf 对账 6/6、9/9、7/7 全绿→DXF 三件套落盘；
     /api/health skeletonHits/skeletonMisses 观测 live
+- **M-I 领域转向：环保工艺（化工污水处理）CAD（2026-11-22 用户拍板当日收官）** ✅
+  用户拍板完全替换机械领域资产、首攻工艺流程图 PFD。分层处置——
+  **几何层保留**（六类实体 kind 为装载兼容资产，新增 `text` 单行文本与 `line` 管线段
+  → 受控八类，ir2dxf/dxf2ir bump 0.3.0，含 reconcile TEXT 对账分支与
+  dxf2ir 水平文本识别/CAD_PIPE 管线层分流/PLATE_LAYERS 扩 CAD_TANK）；
+  **领域层全换**（模块 10→6：DRAW_PROCESS_TANK 池框+居中名称复合产出/
+  DRAW_PROCESS_LINE/ADD_TEXT_NOTE + 3 个领域无关模块；规则 mechanical-console.yaml
+  → wastewater-process.yaml，ENV.* 5 条——图层/构筑物包络 100000/模数吸附 500/
+  文本字高域/管段长度域；语料 47 机械条全删 → 16 工艺条；三机械预设 →
+  chemical-wastewater-pfd；SESSION_VERSION 3；前端文案/分类词表/占位符/引导卡全转向）。
+  **骨架招牌：流程序列直出**——"调节池→中和反应池→…→排放口" 一句 = N 构筑物框
+  （含名称文本+①…编号）+ N-1 管线段 + 自动等距排布；支持米单位 ×1000、引号注释、
+  独立管线段。验收读数：npm 79/79；pytest ir2dxf 41 + dxf2ir 19；CLI 跨栈往返
+  零差异；浏览器序列句式全链 23/23 对账 DXF。提交链 b0ccda1（I1 text/line）→
+  7042475（I2+I3 置换）。后续候选：arrow 流向箭头 kind（3 顶点三角判据）、
+  高程图（▽ 标高符号）、平面布置图、构筑物圆池形
 - **M-H 引擎词汇表扩展（2026-11-22 规划并当日收官）** ✅ 收官（H1~H3 全落地）
   词汇表从 7 个可执行模块扩到 10 个：圆周孔阵(PCD)/矩形口袋腔/沉头孔（详见 `../HANDOFF.md`）：
   - **H1 ARRAY_PCD_HOLES 圆周孔阵** ✅：孔位 2π/N 精确均分（起始角 +X），数量域 2-24、
