@@ -337,3 +337,35 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     note: '删除意图 → 回退 LLM（即使含受控名词也绝不创建）',
   },
 ];
+
+// ---- G4 前端引导卡素材：骨架 miss 时的一键填入模板句式与原因人话 ----
+
+/** 与语料同族的模板句式（保证确定性直出），按特征类型分标签 */
+export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }> = [
+  {
+    label: '基板+倒圆+孔阵',
+    prompt:
+      '设计一块 180x120mm 的安装基板，四角倒圆 R8，四角 2x2 布置 Ø6mm 安装孔（边距 15mm），生成中心线和垂直高度标注。',
+  },
+  {
+    label: '基板+中心主孔',
+    prompt: '设计一块 220x160mm 的基板，中心 Y=+10 处开 Ø28mm 镜头过孔，生成中心线。',
+  },
+  {
+    label: '基板+腰形槽',
+    prompt: '设计一块 300x180mm 的底板，开 90x14mm 的水平腰形槽，标注水平外廓和垂直高度。',
+  },
+  {
+    label: '主孔+偏移销孔',
+    prompt: '设计一块 300x200mm 的基板，中心开 Ø40mm 主孔，在 X=-80 处钻 Ø12mm 销孔，生成中心线。',
+  },
+];
+
+/** miss 原因 → 用户可读提示（skeletonParser 的 SkeletonMissReason 全覆盖 + unknown 兜底） */
+export const SKELETON_MISS_HINTS: Record<string, string> = {
+  'empty-prompt': '提示为空',
+  'edit-intent': '编辑/删除类请求由 LLM 兜底处理（骨架解析器只管创建请求）',
+  'no-dimension-pair': '未识别到尺寸对（如 180x120 或"长 180 宽 120"）',
+  'no-base-anchor': '尺寸对均无法作为基板锚点（需 ≥20×20mm 且未被孔阵/槽占用）',
+  unknown: '提示句式超出骨架词汇',
+};

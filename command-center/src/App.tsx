@@ -101,6 +101,8 @@ export default function App() {
   const [intentSummary, setIntentSummary] = useState<string | null>(
     saved?.intentSummary ?? '已加载基准方案：伺服电机安装法兰板（全链路受确定性规则门禁保护）'
   );
+  /** G4：本次计划是否骨架 miss（字符串=原因，LLM 兜底）；null = 骨架命中或未规划 */
+  const [skeletonMiss, setSkeletonMiss] = useState<string | null>(null);;
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
@@ -258,6 +260,7 @@ export default function App() {
         setAiError(data?.error || 'AI 规划服务响应异常，请检查输入或稍后重试。');
         return;
       }
+      setSkeletonMiss(data.skeleton === false ? data.skeletonMiss ?? 'unknown' : null);
 
       const nextSteps: PlanStep[] = (data.steps || []).map(
         (
@@ -697,6 +700,7 @@ export default function App() {
                 prompt={prompt}
                 onPromptChange={setPrompt}
                 intentSummary={intentSummary}
+                skeletonMiss={skeletonMiss}
                 isGenerating={isGenerating}
                 aiError={aiError}
                 onGeneratePlan={handleGeneratePlan}

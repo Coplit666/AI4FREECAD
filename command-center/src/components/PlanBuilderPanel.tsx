@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CAD_PRESETS } from '../core/cadCatalog';
+import { SKELETON_MISS_HINTS, SKELETON_TEMPLATE_EXAMPLES } from '../server/skeletonCorpus';
 import {
   CadModuleDefinition,
   CadModuleId,
@@ -24,6 +25,8 @@ interface PlanBuilderPanelProps {
   prompt: string;
   onPromptChange: (val: string) => void;
   intentSummary: string | null;
+  /** 本次计划是否走了骨架直出；null = 骨架命中或尚未规划，字符串 = miss 原因（G4 引导卡） */
+  skeletonMiss: string | null;
   isGenerating: boolean;
   aiError: string | null;
   onGeneratePlan: () => void;
@@ -46,6 +49,7 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
   prompt,
   onPromptChange,
   intentSummary,
+  skeletonMiss,
   isGenerating,
   aiError,
   onGeneratePlan,
@@ -154,6 +158,29 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed">
             <span className="font-semibold text-slate-900">AI 意图拆解：</span>
             {intentSummary}
+          </div>
+        )}
+
+        {/* G4 骨架 miss 引导卡：LLM 兜底的计划伴随模板句式一键改写（确定性直出可复现） */}
+        {skeletonMiss && !aiError && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 flex flex-col gap-2">
+            <p className="leading-relaxed">
+              <span className="font-semibold">未命中确定性骨架</span>
+              （{SKELETON_MISS_HINTS[skeletonMiss] ?? skeletonMiss}），本计划由 LLM 兜底生成。
+              改用模板句式可零等待、零幻觉直出：
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {SKELETON_TEMPLATE_EXAMPLES.map((t) => (
+                <button
+                  key={t.label}
+                  type="button"
+                  onClick={() => onPromptChange(t.prompt)}
+                  className="px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-white border border-amber-300 hover:bg-amber-100 rounded-md transition-colors whitespace-nowrap"
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </section>
