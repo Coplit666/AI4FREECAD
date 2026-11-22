@@ -4,6 +4,7 @@ export type CadModuleId =
   | 'CREATE_LAYER'
   | 'DRAW_BASE_PLATE'
   | 'ARRAY_MOUNTING_HOLES'
+  | 'ARRAY_PCD_HOLES'
   | 'CUT_CENTER_BORE'
   | 'CUT_KEYWAY_SLOT'
   | 'ADD_CORNER_FILLET'

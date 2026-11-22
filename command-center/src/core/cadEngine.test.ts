@@ -107,3 +107,105 @@ test('single-step execution skips disabled modules and respects layer convention
   assert.equal(res.nextDoc.entities.length, 0);
   assert.ok(res.checks.some((c) => c.ruleId === 'RULE_LAYER_CONVENTION'));
 });
+
+test('PCD hole array executes with 2π/N angular distribution starting at +X', () => {
+  const plateStep = createPlanStepFromModule('DRAW_BASE_PLATE', 's1', 'base', {
+    width: 240,
+    height: 160,
+    layer: 'CAD_OUTLINE',
+  });
+  const pcdStep = createPlanStepFromModule('ARRAY_PCD_HOLES', 's2', 'pcd holes', {
+    diameter: 9,
+    count: 6,
+    pcdDiameter: 120,
+    offsetX: 0,
+    offsetY: 0,
+    layer: 'CAD_HOLES',
+  });
+
+  const doc = createInitialDocumentState();
+  const validation = validatePlanDeterministically([plateStep, pcdStep], INITIAL_DETERMINISTIC_RULES, doc);
+  assert.equal(validation.totalBlocks, 0);
+
+  const exec = executeFullPlan(doc, [plateStep, pcdStep], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  const holes = exec.nextDoc.entities.filter((e) => e.kind === 'circle');
+  assert.equal(holes.length, 6);
+
+  // k=0 → +X 轴 (60, 0)；k=1 → 60° → (30, 51.96)；k=3 → 180° → (-60, 0)
+  assert.deepEqual(
+    holes.map((h) => (h.kind === 'circle' ? [h.cx, h.cy] : null)),
+    [
+      [60, 0],
+      [30, 51.96],
+      [-30, 51.96],
+      [-60, 0],
+      [-30, -51.96],
+      [30, -51.96],
+    ]
+  );
+  assert.ok(holes.every((h) => h.kind === 'circle' && h.role === 'mounting_hole' && h.diameter === 9));
+});
+
+test('PCD hole array blocked when PCD circle reaches beyond plate wall clearance', () => {
+  const plateStep = createPlanStepFromModule('DRAW_BASE_PLATE', 's1', 'base', {
+    width: 160,
+    height: 120,
+    layer: 'CAD_OUTLINE',
+  });
+  // reach = 0 + 65 + 5 = 70 > 80 - 8 = 72? → 160/2 - 70 = 10 ≥ 8 OK；
+  // 改用 pcd 140：reach = 70+5 = 75 → wall = 80-75 = 5 < 8 → block
+  const badPcd = createPlanStepFromModule('ARRAY_PCD_HOLES', 's2', 'too wide pcd', {
+    diameter: 10,
+    count: 6,
+    pcdDiameter: 140,
+    offsetX: 0,
+    offsetY: 0,
+    layer: 'CAD_HOLES',
+  });
+
+  const doc = createInitialDocumentState();
+  const validation = validatePlanDeterministically([plateStep, badPcd], INITIAL_DETERMINISTIC_RULES, doc);
+  assert.equal(validation.stepStatuses['s2'], 'blocked');
+  const checks = validation.checksByStep['s2'];
+  assert.ok(checks.some((c) => c.ruleId === 'RULE_MIN_EDGE_CLEARANCE' && c.severity === 'block'));
+  const suggested = checks.find((c) => c.field === 'pcdDiameter')?.suggestedValue;
+  assert.ok(typeof suggested === 'number' && suggested >= 10 + 4);
+});
+
+test('PCD hole array blocked when count out of range or PCD not larger than hole', () => {
+  const plateStep = createPlanStepFromModule('DRAW_BASE_PLATE', 's1', 'base', {
+    width: 200,
+    height: 150,
+    layer: 'CAD_OUTLINE',
+  });
+  const badCount = createPlanStepFromModule('ARRAY_PCD_HOLES', 's2', 'one hole', {
+    diameter: 9,
+    count: 1,
+    pcdDiameter: 80,
+    offsetX: 0,
+    offsetY: 0,
+    layer: 'CAD_HOLES',
+  });
+  const overlapping = createPlanStepFromModule('ARRAY_PCD_HOLES', 's3', 'overlapping holes', {
+    diameter: 30,
+    count: 6,
+    pcdDiameter: 24,
+    offsetX: 0,
+    offsetY: 0,
+    layer: 'CAD_HOLES',
+  });
+
+  const doc = createInitialDocumentState();
+  const validation = validatePlanDeterministically(
+    [plateStep, badCount, overlapping],
+    INITIAL_DETERMINISTIC_RULES,
+    doc
+  );
+  assert.equal(validation.stepStatuses['s2'], 'blocked');
+  assert.equal(validation.stepStatuses['s3'], 'blocked');
+  assert.ok(validation.checksByStep['s2'].some((c) => c.ruleId === 'RULE_PCD_GEOMETRY' && c.field === 'count'));
+  assert.ok(
+    validation.checksByStep['s3'].some((c) => c.ruleId === 'RULE_PCD_GEOMETRY' && c.field === 'pcdDiameter')
+  );
+});

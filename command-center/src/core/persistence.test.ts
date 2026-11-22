@@ -6,6 +6,7 @@ import {
   saveSession,
   setStoreForTests,
   SESSION_KEY,
+  SESSION_VERSION,
 } from './persistence';
 
 /** 内存 KV 存储（模拟 localStorage） */
@@ -37,7 +38,7 @@ test('save/load 往返相等', () => {
   saveSession(SAMPLE);
   const loaded = loadSession();
   assert.ok(loaded);
-  assert.equal(loaded.version, 1);
+  assert.equal(loaded.version, SESSION_VERSION);
   assert.equal(loaded.prompt, SAMPLE.prompt);
   assert.deepEqual(loaded.doc, SAMPLE.doc);
   assert.deepEqual(loaded.auditLog, SAMPLE.auditLog);

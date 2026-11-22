@@ -323,6 +323,109 @@ export function validateStepAgainstContext(
     }
   }
 
+  if (step.moduleId === 'ARRAY_PCD_HOLES') {
+    const dia = Number(step.params.diameter);
+    const count = Math.round(Number(step.params.count));
+    const pcd = Number(step.params.pcdDiameter);
+    const ox = Number(step.params.offsetX);
+    const oy = Number(step.params.offsetY);
+    const layerCheck = checkLayerName(step.params.layer, step.stepId, rules);
+    if (layerCheck) results.push(layerCheck);
+
+    // 孔径域（复用 YAML 驱动的 RULE_HOLE_DIAMETER_RANGE，与矩形孔阵同口径）
+    if (!Number.isFinite(dia) || dia < 2) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: holeRangeRule?.id || 'RULE_HOLE_DIAMETER_RANGE',
+        ruleName: holeRangeRule?.name || '公称孔径加工域校验',
+        severity: 'block',
+        field: 'diameter',
+        suggestedValue: 6,
+        message: '圆周分布孔直径必须 >= 2mm。',
+      });
+    } else if (holeRangeRule?.enabled && dia > maxHoleDia) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: holeRangeRule.id,
+        ruleName: holeRangeRule.name,
+        severity: holeRangeRule.severity,
+        field: 'diameter',
+        suggestedValue: maxHoleDia,
+        message: `圆周分布孔径 Ø${dia}mm 超出允许上限 (Ø${maxHoleDia}mm)。`,
+      });
+    }
+
+    // 数量域与 PCD-孔径关系（引擎内部几何块，仿 RULE_ARRAY_BOUNDS 先例）
+    if (!Number.isFinite(count) || count < 2 || count > 24) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: 'RULE_PCD_GEOMETRY',
+        ruleName: '圆周孔阵约束',
+        severity: 'block',
+        field: 'count',
+        suggestedValue: 6,
+        message: '圆周分布孔数量必须在 2 至 24 之间（1 个孔请用中心定位主轴孔）。',
+      });
+    }
+    if (!Number.isFinite(pcd) || (Number.isFinite(dia) && pcd <= dia)) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: 'RULE_PCD_GEOMETRY',
+        ruleName: '圆周孔阵约束',
+        severity: 'block',
+        field: 'pcdDiameter',
+        suggestedValue: Number.isFinite(dia) ? Math.ceil(dia + 12) : 40,
+        message: '分布圆直径 (PCD) 必须大于孔直径，否则相邻孔位重合。',
+      });
+    }
+
+    // 包络检查：最远孔缘 = |偏移| + R + Ø/2（轴对齐包络，保守取向）
+    if (!nextPlate) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: clearanceRule?.id || 'RULE_MIN_EDGE_CLEARANCE',
+        ruleName: clearanceRule?.name || '最小边距净空安全',
+        severity: 'block',
+        message: '布置圆周孔阵前必须先生成基准基板。',
+      });
+    } else if (Number.isFinite(pcd) && Number.isFinite(dia) && pcd > dia) {
+      const reachX = Math.abs(Number.isFinite(ox) ? ox : 0) + pcd / 2 + dia / 2;
+      const reachY = Math.abs(Number.isFinite(oy) ? oy : 0) + pcd / 2 + dia / 2;
+      const minWall = Math.min(nextPlate.width / 2 - reachX, nextPlate.height / 2 - reachY);
+      if (clearanceRule?.enabled && minWall < minClearance) {
+        const failX = nextPlate.width / 2 - reachX <= nextPlate.height / 2 - reachY;
+        const suggestedPcd = Math.floor(
+          2 *
+            ((failX ? nextPlate.width / 2 - Math.abs(Number.isFinite(ox) ? ox : 0) : nextPlate.height / 2 - Math.abs(Number.isFinite(oy) ? oy : 0)) -
+              dia / 2 -
+              minClearance)
+        );
+        results.push({
+          stepId: step.stepId,
+          ruleId: clearanceRule.id,
+          ruleName: clearanceRule.name,
+          severity: clearanceRule.severity,
+          field: 'pcdDiameter',
+          suggestedValue: Math.max(dia + 4, suggestedPcd),
+          message: `圆周孔阵最远孔缘距基板外廓最小净空仅 ${minWall.toFixed(1)}mm，低于最小壁厚 ${minClearance}mm（建议分布圆直径 <= ${Math.max(dia + 4, suggestedPcd)}mm）。`,
+        });
+      }
+    }
+
+    if (Number.isFinite(pcd)) {
+      const gp = checkGridAlignment(step.stepId, 'pcdDiameter', pcd, rules);
+      if (gp) results.push(gp);
+    }
+    if (Number.isFinite(ox)) {
+      const gox = checkGridAlignment(step.stepId, 'offsetX', ox, rules);
+      if (gox) results.push(gox);
+    }
+    if (Number.isFinite(oy)) {
+      const goy = checkGridAlignment(step.stepId, 'offsetY', oy, rules);
+      if (goy) results.push(goy);
+    }
+  }
+
   if (step.moduleId === 'CUT_CENTER_BORE') {
     const dia = Number(step.params.diameter);
     const ox = Number(step.params.offsetX);
@@ -659,6 +762,49 @@ export function executePlanStep(
         .join(' ');
       lispCommand = `(command "_-LAYER" "_S" "${layer}" "") ${circleCmds}`;
       summary = `阵列生成 ${coords.length} 个 Ø${diameter}mm 安装孔 (${rows}×${cols})`;
+    }
+  }
+
+  if (step.moduleId === 'ARRAY_PCD_HOLES') {
+    const plate = findLatestPlate(nextDoc.entities);
+    if (plate) {
+      const diameter = Number(step.params.diameter);
+      const count = Math.round(Number(step.params.count));
+      const pcd = snap(Number(step.params.pcdDiameter));
+      const ox = snap(Number(step.params.offsetX));
+      const oy = snap(Number(step.params.offsetY));
+      const layer = String(step.params.layer || 'CAD_HOLES');
+      nextDoc.layers = ensureLayer(nextDoc.layers, layer, 'CONTINUOUS', '#38BDF8');
+
+      // 孔位角度 2π/N 精确均分，起始角 +X 轴；坐标三角函数闭式计算后定点化
+      const radius = pcd / 2;
+      const coords: Array<{ x: number; y: number }> = [];
+      for (let k = 0; k < count; k++) {
+        const angle = (k * 2 * Math.PI) / count;
+        coords.push({
+          x: Number((ox + radius * Math.cos(angle)).toFixed(2)),
+          y: Number((oy + radius * Math.sin(angle)).toFixed(2)),
+        });
+      }
+
+      coords.forEach((pt, idx) => {
+        nextDoc.entities.push({
+          id: `pcd_${step.stepId}_${idx}`,
+          kind: 'circle',
+          layer,
+          cx: pt.x,
+          cy: pt.y,
+          diameter,
+          role: 'mounting_hole',
+          sourceStepId: step.stepId,
+        });
+      });
+
+      const circleCmds = coords
+        .map((pt) => `(command "_CIRCLE" "${pt.x},${pt.y}" ${diameter / 2})`)
+        .join(' ');
+      lispCommand = `(command "_-LAYER" "_S" "${layer}" "") ${circleCmds}`;
+      summary = `圆周均布 ${count} 个 Ø${diameter}mm 孔 @ 分布圆 Ø${pcd}mm @ (${ox}, ${oy})`;
     }
   }
 

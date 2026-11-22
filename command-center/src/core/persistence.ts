@@ -7,7 +7,9 @@
  */
 
 export const SESSION_KEY = 'ai4cad.session.v1';
-const SESSION_VERSION = 1;
+// M-H：catalog 扩展（PCD/pocket/沉头孔模块）后旧会话的冻结 catalog 会掩盖新模块，
+// bump 让旧会话整体作废重引导（fail-safe 设计内，2 于 2026-11-22 M-H H1）
+export const SESSION_VERSION = 2;
 
 export interface KVStore {
   getItem(key: string): string | null;

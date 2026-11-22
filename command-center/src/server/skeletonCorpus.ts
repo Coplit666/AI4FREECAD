@@ -48,6 +48,17 @@ const holeArray = (diameter: number, edgeMargin: number, rows: number, cols: num
   params: { diameter, edgeMargin, rows, cols, layer: 'CAD_HOLES' },
 });
 
+const pcdArray = (
+  diameter: number,
+  count: number,
+  pcdDiameter: number,
+  offsetX = 0,
+  offsetY = 0
+): SkeletonStepSpec => ({
+  moduleId: 'ARRAY_PCD_HOLES',
+  params: { diameter, count, pcdDiameter, offsetX, offsetY, layer: 'CAD_HOLES' },
+});
+
 const slot = (
   length: number,
   width: number,
@@ -352,6 +363,50 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     ],
     note: '回归：孔坐标（X=-80）紧邻槽子句不得串给槽偏移（槽偏移窗口限本子句、仅扫动词前缀）',
   },
+
+  // ===== H1 桶：PCD 圆周孔阵（M-H，双向语序 + 偏移 + incomplete 守卫）=====
+  {
+    id: 'H1-01',
+    category: 'variant',
+    prompt: '设计一块 240x160mm 基板，在分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔，生成中心线。',
+    expect: [plate(240, 160), pcdArray(9, 6, 120), centerlines()],
+    note: '"分布圆 Ød 上均布 N 个 Ø…" 正向语序',
+  },
+  {
+    id: 'H1-02',
+    category: 'variant',
+    prompt: '设计一块 260x180mm 法兰底板，6 个 Ø9mm 安装孔圆周均布，分布圆 Ø140，中心开 Ø50mm 主孔。',
+    expect: [plate(260, 180), bore(50), pcdArray(9, 6, 140)],
+    note: '"N 个 Ød …圆周均布，分布圆 Øp" 数量前置语序；步骤序固定主孔在 PCD 前',
+  },
+  {
+    id: 'H1-03',
+    category: 'variant',
+    prompt: '设计一块 300x200mm 基板，圆周均布 8x Ø6mm 定位孔，PCD160，在 X=+20 处开 50x10mm 的水平腰形槽。',
+    expect: [plate(300, 200), pcdArray(6, 8, 160), slot(50, 10, 'horizontal', 20, 0)],
+    note: '"NxD" 连写 + "PCDp" 英文缩写；与槽组合',
+  },
+  {
+    id: 'H1-04',
+    category: 'omission',
+    prompt: '设计一块 280x200mm 基板，在 X=30，Y=-25 处分布圆 Ø100 上均布 4 个 Ø10mm 销孔。',
+    expect: [plate(280, 200), pcdArray(10, 4, 100, 30, -25)],
+    note: '分布圆圆心 X/Y 偏移（句窗内 axisOffset 关联）',
+  },
+  {
+    id: 'H1-05',
+    category: 'variant',
+    prompt: '设计一块 220x160mm 基板，分布圆 Ø110 上均布 6 个 M5 螺纹孔，生成中心线。',
+    expect: [plate(220, 160), pcdArray(5, 6, 110), centerlines()],
+    note: 'M 公称直径在 PCD 句式内同样生效（M5 → Ø5）',
+  },
+  {
+    id: 'H1-06',
+    category: 'negative',
+    prompt: '设计一块 200x150mm 基板，圆周均布若干螺栓孔。',
+    expect: null,
+    note: '有圆周分布意图但槽位不齐（无数量/孔径/分布圆）→ fail-closed 回退 LLM，不给残缺计划',
+  },
 ];
 
 // ---- G4 前端引导卡素材：骨架 miss 时的一键填入模板句式与原因人话 ----
@@ -375,6 +430,10 @@ export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }
     label: '主孔+偏移销孔',
     prompt: '设计一块 300x200mm 的基板，中心开 Ø40mm 主孔，在 X=-80 处钻 Ø12mm 销孔，生成中心线。',
   },
+  {
+    label: 'PCD 圆周孔阵',
+    prompt: '设计一块 240x160mm 的法兰基板，中心开 Ø50mm 主孔，在分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔，生成中心线。',
+  },
 ];
 
 /** miss 原因 → 用户可读提示（skeletonParser 的 SkeletonMissReason 全覆盖 + unknown 兜底） */
@@ -383,5 +442,6 @@ export const SKELETON_MISS_HINTS: Record<string, string> = {
   'edit-intent': '编辑/删除类请求由 LLM 兜底处理（骨架解析器只管创建请求）',
   'no-dimension-pair': '未识别到尺寸对（如 180x120 或"长 180 宽 120"）',
   'no-base-anchor': '尺寸对均无法作为基板锚点（需 ≥20×20mm 且未被孔阵/槽占用）',
+  'incomplete-pcd': '圆周分布孔需要"孔数 + 孔径 + 分布圆直径"三要素齐备（如"分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔"）',
   unknown: '提示句式超出骨架词汇',
 };

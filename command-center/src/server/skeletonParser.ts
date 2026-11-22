@@ -22,8 +22,8 @@
  *
  *  编辑/删除类请求（"改成 240"/"删除中心孔"）不做骨架创建——fail-closed 回退 LLM。
  *
- *  产出模块顺序固定：基板→倒圆→主孔→孔阵→槽→中心线→标注（与规则门禁同构）。
- *  纯函数，node:test 可单测。
+ *  产出模块顺序固定：基板→倒圆→主孔→PCD 圆周孔阵→矩形孔阵→槽→中心线→标注
+ *  （与规则门禁同构）。纯函数，node:test 可单测。
  */
 
 export interface SkeletonStep {
@@ -39,7 +39,12 @@ export interface SkeletonPlan {
 }
 
 /** 骨架未命中（回退 LLM）的原因枚举——G3 观测埋点用 */
-export type SkeletonMissReason = 'empty-prompt' | 'edit-intent' | 'no-dimension-pair' | 'no-base-anchor';
+export type SkeletonMissReason =
+  | 'empty-prompt'
+  | 'edit-intent'
+  | 'no-dimension-pair'
+  | 'no-base-anchor'
+  | 'incomplete-pcd';
 
 /** 编辑/删除类请求不做骨架创建（fail-closed 交给 LLM 兜底如实作答） */
 const EDIT_INTENT_RE =
@@ -54,6 +59,8 @@ export interface SkeletonParseResult {
 const NUM = String.raw`\d+(?:\.\d+)?`;
 /** 直径引导符号：Ø/φ/Φ/"直径"汉字，以及 M 公称直径（螺纹孔 M6 → Ø6） */
 const DIA = String.raw`(?:Ø|φ|Φ|直径|M)\s*`;
+/** 孔类名词表（矩形孔阵/四角启发/PCD 圆周孔阵共用） */
+const HOLE_NOUN = String.raw`(?:安装孔|螺栓孔|固定孔|锁紧孔|螺纹孔|螺丝孔|孔)`;
 /** 数字与分隔符之间允许省略/携带的单位（"180mm x 120mm"、"180 毫米×120 毫米"） */
 const UNIT = String.raw`(?:\s*(?:mm|毫米))?`;
 
@@ -131,6 +138,68 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
 
   // ---- 特征抽取（先于基板选择）----
 
+  // PCD 圆周孔阵（M-H/H1）：双向语序，孔数/孔径与分布圆直径按句窗（跨逗号）关联——
+  //   "在分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔" / "6 个 Ø9mm 螺栓孔圆周均布，分布圆 Ø120"
+  //   / "圆周均布 8x Ø6mm 定位孔，PCD160"
+  // 偏移取法仿主孔：坐标前缀（"在 X=30，Y=-25 处"）并入匹配段后按段内解析，段重叠去重
+  //（句级全文扫描会跨子句把邻近特征的坐标串给 PCD，B4-07 同类坑）
+  const pcdMatches: Array<{ start: number; end: number; pcd: number }> = [];
+  const pcdCore = `(?:分布圆|PCD)\\s*(?:${DIA})?\\s*(${NUM})\\s*(?:mm|毫米)?`;
+  const pcdPatterns = [
+    new RegExp(
+      `(?:在|于)?\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM}(?:\\s*[，,]\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM})?\\s*处[^。；，]*?${pcdCore}`,
+      'gi'
+    ),
+    new RegExp(pcdCore, 'gi'),
+  ];
+  for (const re of pcdPatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      pcdMatches.push({ start: m.index, end: m.index + m[0].length, pcd: Number(m[m.length - 1]) });
+    }
+  }
+  pcdMatches.sort((a, b) => a.start - b.start);
+  const pcdSpecs: Array<{ dia: number; count: number; pcd: number; ox: number; oy: number }> = [];
+  const pcdSpans: Array<[number, number]> = [];
+  // 数量/孔径关联模式（在句窗内执行）：数量带"个" → "NxD"连写 → 名词后置"…孔 N 个"；
+  // 名词前留惰性跳过段以覆盖"销孔/定位孔"等非枚举前缀（与主孔尾模式同款）
+  const pcdCountPatterns = [
+    new RegExp(`(${NUM})\\s*个\\s*(?:${DIA})?\\s*(${NUM})\\s*(?:mm|毫米)?\\s*的?[^，。；]{0,8}${HOLE_NOUN}`),
+    new RegExp(`(${NUM})\\s*[x×]\\s*(?:${DIA})?\\s*(${NUM})\\s*(?:mm|毫米)?\\s*的?[^，。；]{0,8}${HOLE_NOUN}`),
+    new RegExp(`(?:${DIA})?\\s*(${NUM})\\s*(?:mm|毫米)?\\s*的?[^，。；]{0,8}${HOLE_NOUN}[^。；，]{0,12}(${NUM})\\s*个`),
+  ];
+  for (const pmatch of pcdMatches) {
+    if (pcdSpans.some(([ps, pe]) => pmatch.start < pe && ps < pmatch.end)) continue; // 重叠段去重
+    const span = text.slice(pmatch.start, pmatch.end);
+    // 句窗：PCD 关键词所在完整句（到 。；？！ 为止），孔数/孔径允许与分布圆跨逗号分写
+    let s = pmatch.start;
+    while (s > 0 && !'。；？！'.includes(text[s - 1])) s--;
+    let e = pmatch.end;
+    while (e < text.length && !'。；？！'.includes(text[e])) e++;
+    const window = text.slice(s, e);
+    for (let pi = 0; pi < pcdCountPatterns.length; pi++) {
+      const cm = pcdCountPatterns[pi].exec(window);
+      if (cm) {
+        pcdSpecs.push({
+          count: pi === 2 ? Number(cm[2]) : Number(cm[1]),
+          dia: pi === 2 ? Number(cm[1]) : Number(cm[2]),
+          pcd: pmatch.pcd,
+          ox: axisOffset(span, 'X'),
+          oy: axisOffset(span, 'Y'),
+        });
+        break;
+      }
+    }
+    pcdSpans.push([pmatch.start, pmatch.end]);
+  }
+  // 有 PCD 意图关键词却提取不出完整槽位 → fail-closed 回退 LLM（宁可兜底，不给残缺计划）
+  if (pcdSpecs.length === 0 && /圆周(?:均布|分布|排列)|分布圆|PCD/.test(text)) {
+    return {
+      plan: null,
+      miss: { reason: 'incomplete-pcd', detail: '存在圆周分布孔意图但无法完整解析（孔数/孔径/分布圆直径需齐备）' },
+    };
+  }
+
   // 倒圆（两种语序："倒圆/圆角 R n" 与 "R n 圆角/倒圆"）
   const filletM = new RegExp(
     `(?:(?:倒圆|圆角)\\s*R\\s*(${NUM})|R\\s*(${NUM})\\s*的?(?:倒圆|圆角))`
@@ -142,7 +211,7 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   //   ② (在/于) X/Y 坐标 …处 …开/钻/加工 Ød …孔
   // 偏移一律从各自匹配段内解析（不再全文扫描：多孔提示互不串偏移）
   const boreMatches: Array<{ start: number; end: number; dia: number; ox: number; oy: number }> = [];
-  const boreTail = `\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?[^，。；]*?(?:孔|过孔)`;
+  const boreTail = `\\s*(?:${DIA})?\\s*(${NUM})\\s*(?:mm)?\\s*的?[^，。；]*?(?:孔|过孔)`;
   const borePatterns = [
     new RegExp(`(?:中心|正中|中央|居中)[^。；，]*?(?:开|钻|加工)${boreTail}`, 'g'),
     new RegExp(
@@ -173,12 +242,11 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   }
 
   // 孔阵：显式 N×M 邻接 Ød 安装孔优先；否则"四角"+孔名词 → 隐含 2×2 启发
-  const HOLE_NOUN = String.raw`(?:安装孔|螺栓孔|固定孔|锁紧孔|螺纹孔|螺丝孔|孔)`;
   const arrayRe = new RegExp(
-    `(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:布置|排列|阵列|均布)?\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*${HOLE_NOUN}`
+    `(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:布置|排列|阵列|均布)?\\s*(?:${DIA})?\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*${HOLE_NOUN}`
   );
   const cornerHoleRe = new RegExp(
-    `(?:四角|四个角|四个角落)[^。；，]*?${DIA}?\\s*(${NUM})\\s*(?:mm|毫米)?\\s*的?\\s*${HOLE_NOUN}`
+    `(?:四角|四个角|四个角落)[^。；，]*?(?:${DIA})?\\s*(${NUM})\\s*(?:mm|毫米)?\\s*的?\\s*${HOLE_NOUN}`
   );
   let arraySpec: { rows: number; cols: number; dia: number; margin: number } | null = null;
   const arrayM = arrayRe.exec(text);
@@ -277,6 +345,16 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
       params: { diameter: dia, offsetX: ox, offsetY: oy, layer: 'CAD_HOLES' },
     });
     parts.push(`主孔 Ø${dia} @ (${ox}, ${oy})`);
+  }
+
+  for (const { dia, count, pcd, ox, oy } of pcdSpecs) {
+    steps.push({
+      moduleId: 'ARRAY_PCD_HOLES',
+      rationale: `圆周均布 ${count} 个 Ø${dia}mm 孔 @ 分布圆 Ø${pcd}mm @ (${ox}, ${oy})（确定性解析）`,
+      enabled: true,
+      params: { diameter: dia, count, pcdDiameter: pcd, offsetX: ox, offsetY: oy, layer: 'CAD_HOLES' },
+    });
+    parts.push(`圆周孔阵 ${count}×Ø${dia} @ PCD${pcd}`);
   }
 
   if (arraySpec) {
