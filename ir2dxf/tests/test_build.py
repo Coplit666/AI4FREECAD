@@ -50,3 +50,24 @@ def test_dimension_measurement_is_truth(servo_ir: dict) -> None:
     _, msp = build(parse(servo_ir))
     dims = [e for e in msp if e.dxftype() == "DIMENSION"]
     assert sorted(round(d.get_measurement(), 3) for d in dims) == [160.0, 220.0]
+
+
+def test_pocket_emits_sharp_rectangle_lwpolyline(servo_ir: dict) -> None:
+    """pocket 与 plate 同形：4 顶点零凸度 LWPOLYLINE，左下角直通（M-H/H2）。"""
+    ir = parse(servo_ir)
+    ir["entities"].append({
+        "id": "pocket_1", "kind": "pocket", "layer": "CAD_SLOTS",
+        "x": -40, "y": -30, "width": 80, "height": 60,
+    })
+    _, msp = build(ir)
+    pockets = [e for e in msp if e.dxftype() == "LWPOLYLINE" and e.dxf.layer == "CAD_SLOTS"]
+    assert len(pockets) == 1
+    p = pockets[0]
+    assert p.closed is True
+    pts = p.get_points(format="xyseb")
+    assert len(pts) == 4
+    assert all(b == 0 for _, _, _, _, b in pts)  # 锐角矩形零凸度
+    xs = [pt[0] for pt in pts]
+    ys = [pt[1] for pt in pts]
+    assert min(xs) == -40 and max(xs) == 40   # 80 宽
+    assert min(ys) == -30 and max(ys) == 30   # 60 高

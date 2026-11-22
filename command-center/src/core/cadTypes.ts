@@ -7,6 +7,7 @@ export type CadModuleId =
   | 'ARRAY_PCD_HOLES'
   | 'CUT_CENTER_BORE'
   | 'CUT_KEYWAY_SLOT'
+  | 'CUT_RECT_POCKET'
   | 'ADD_CORNER_FILLET'
   | 'ADD_CENTERLINES'
   | 'ADD_LINEAR_DIMENSION';
@@ -122,6 +123,18 @@ export interface CadSlotEntity {
   sourceStepId: string;
 }
 
+/** 矩形减料口袋腔（M-H/H2）：铣削特征层上的锐角矩形轮廓，与 plate 同形（x/y=左下角）但语义为减料 */
+export interface CadPocketEntity {
+  id: string;
+  kind: 'pocket';
+  layer: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  sourceStepId: string;
+}
+
 export interface CadCenterlineEntity {
   id: string;
   kind: 'centerline';
@@ -151,6 +164,7 @@ export type CadEntity =
   | CadPlateEntity
   | CadCircleEntity
   | CadSlotEntity
+  | CadPocketEntity
   | CadCenterlineEntity
   | CadDimensionEntity;
 

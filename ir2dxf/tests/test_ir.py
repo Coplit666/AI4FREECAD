@@ -22,7 +22,37 @@ def test_bad_schema_prefix_rejected() -> None:
 def test_unknown_entity_kind_rejected(servo_ir: dict) -> None:
     bad = copy.deepcopy(servo_ir)
     bad["entities"].append({"id": "x", "kind": "freehand_spline", "layer": "CAD_OUTLINE"})
-    with pytest.raises(IrError, match="受控五类"):
+    with pytest.raises(IrError, match="受控六类"):
+        parse(bad)
+
+
+def test_pocket_entity_accepted(servo_ir: dict) -> None:
+    ir = copy.deepcopy(servo_ir)
+    ir["entities"].append({
+        "id": "pocket_1", "kind": "pocket", "layer": "CAD_SLOTS",
+        "x": -40, "y": -30, "width": 80, "height": 60,
+    })
+    parsed = parse(ir)
+    assert parsed["census"]["pocket"] == 1
+
+
+def test_pocket_non_positive_size_rejected(servo_ir: dict) -> None:
+    bad = copy.deepcopy(servo_ir)
+    bad["entities"].append({
+        "id": "pocket_bad", "kind": "pocket", "layer": "CAD_SLOTS",
+        "x": -40, "y": -30, "width": 0, "height": 60,
+    })
+    with pytest.raises(IrError, match="口袋腔"):
+        parse(bad)
+
+
+def test_pocket_undefined_layer_rejected(servo_ir: dict) -> None:
+    bad = copy.deepcopy(servo_ir)
+    bad["entities"].append({
+        "id": "pocket_ghost", "kind": "pocket", "layer": "CAD_POCKET",
+        "x": -40, "y": -30, "width": 80, "height": 60,
+    })
+    with pytest.raises(IrError, match="未定义图层"):
         parse(bad)
 
 

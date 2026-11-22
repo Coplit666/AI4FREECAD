@@ -59,6 +59,11 @@ const pcdArray = (
   params: { diameter, count, pcdDiameter, offsetX, offsetY, layer: 'CAD_HOLES' },
 });
 
+const pocket = (width: number, height: number, offsetX = 0, offsetY = 0): SkeletonStepSpec => ({
+  moduleId: 'CUT_RECT_POCKET',
+  params: { width, height, offsetX, offsetY, layer: 'CAD_SLOTS' },
+});
+
 const slot = (
   length: number,
   width: number,
@@ -407,6 +412,50 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     expect: null,
     note: '有圆周分布意图但槽位不齐（无数量/孔径/分布圆）→ fail-closed 回退 LLM，不给残缺计划',
   },
+
+  // ===== H2 桶：矩形口袋腔（M-H，腔类名词 + 与槽组合 + 下限交门禁）=====
+  {
+    id: 'H2-01',
+    category: 'variant',
+    prompt: '设计一块 300x200mm 基板，中部挖 60x40mm 的矩形腔，生成中心线。',
+    expect: [plate(300, 200), pocket(60, 40), centerlines()],
+    note: '"挖 W×H 的矩形腔"基础句式',
+  },
+  {
+    id: 'H2-02',
+    category: 'omission',
+    prompt: '设计一块 320x220mm 基板，在 X=-40，Y=30 处铣 80x50 的口袋腔，标注水平外廓和垂直高度。',
+    expect: [plate(320, 220), pocket(80, 50, -40, 30), dimV(), dimH()],
+    note: '腔心 X/Y 偏移（前置坐标子句，与槽同款窗口语义）',
+  },
+  {
+    id: 'H2-03',
+    category: 'combo',
+    prompt: '设计一块 340x240mm 底板，开 90x14mm 的水平腰形槽，再铣 60x40 的减料腔，生成中心线。',
+    expect: [plate(340, 240), slot(90, 14, 'horizontal'), pocket(60, 40), centerlines()],
+    note: '槽+腔组合：两对尺寸对各自被特征占用，互不串也不当基板锚点',
+  },
+  {
+    id: 'H2-04',
+    category: 'variant',
+    prompt: '设计一块 260x180mm 基板，开一个 70x45 的袋腔，生成中心线。',
+    expect: [plate(260, 180), pocket(70, 45), centerlines()],
+    note: '"开一个"量词 + "袋腔"名词变体',
+  },
+  {
+    id: 'H2-05',
+    category: 'variant',
+    prompt: '设计一块 200x150mm 基板，挖 3x2mm 的腔。',
+    expect: [plate(200, 150), pocket(3, 2)],
+    note: '低于 5mm 下限的腔仍由解析器直出——下限拦截是门禁职责（解析/门禁分工判据）',
+  },
+  {
+    id: 'H2-06',
+    category: 'variant',
+    prompt: '设计一块 300x200mm 基板，在 X=-50，Y=20 处开 60x10mm 的水平腰形槽，生成中心线。',
+    expect: [plate(300, 200), slot(60, 10, 'horizontal', -50, 20), centerlines()],
+    note: '回归：槽的双坐标子句（X=-50，Y=20 内含逗号）偏移完整并入匹配段——旧子句窗口会把 X 丢在上一逗号子句',
+  },
 ];
 
 // ---- G4 前端引导卡素材：骨架 miss 时的一键填入模板句式与原因人话 ----
@@ -433,6 +482,10 @@ export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }
   {
     label: 'PCD 圆周孔阵',
     prompt: '设计一块 240x160mm 的法兰基板，中心开 Ø50mm 主孔，在分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔，生成中心线。',
+  },
+  {
+    label: '基板+口袋腔',
+    prompt: '设计一块 340x240mm 的底板，挖 80x50mm 的矩形口袋腔，开 90x14mm 的水平腰形槽，生成中心线。',
   },
 ];
 

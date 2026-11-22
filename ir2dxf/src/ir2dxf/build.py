@@ -3,6 +3,7 @@
 零计算重贴：坐标/半径/顶点全部来自 IR 与 geometry.py 纯函数；
 图层颜色走 DXF true color（无损），线型随层（CAD_CENTER 层自带 CENTER 线型）。
 模型空间单位固定 mm（$INSUNITS=4）。
+pocket 与 plate 同形（rounded_rect_points r=0 的 LWPOLYLINE），仅图层/语义不同。
 """
 from __future__ import annotations
 
@@ -38,6 +39,10 @@ def build(ir: dict):
         elif kind == "slot":
             pts = capsule_points(entity["cx"], entity["cy"], entity["length"], entity["width"], entity["orientation"])
             msp.add_lwpolyline(pts, format="xyb", close=True, dxfattribs=dxfattribs)
+        elif kind == "pocket":
+            # 口袋腔与 plate 同形（x/y=左下角、r=0 锐角矩形）
+            pts = rounded_rect_points(entity["x"], entity["y"], entity["width"], entity["height"], 0)
+            msp.add_lwpolyline(pts, format="xyb", close=True, dxfattribs=dxfattribs)
         elif kind == "centerline":
             msp.add_line((entity["x1"], entity["y1"]), (entity["x2"], entity["y2"]), dxfattribs=dxfattribs)
         elif kind == "dimension":
@@ -59,7 +64,7 @@ def build(ir: dict):
             )
             dim.render()
         else:  # ir.parse 已挡，这里守一道
-            raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控五类之内")
+            raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控六类之内")
 
     return doc, msp
 

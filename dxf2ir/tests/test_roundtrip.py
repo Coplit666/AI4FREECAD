@@ -19,6 +19,9 @@ def _sig(e: dict) -> tuple:
     if e["kind"] == "slot":
         return ("slot", e["layer"], round(e["cx"], 6), round(e["cy"], 6),
                 round(e["length"], 6), round(e["width"], 6), e["orientation"])
+    if e["kind"] == "pocket":
+        return ("pocket", e["layer"], round(e["x"], 6), round(e["y"], 6),
+                round(e["width"], 6), round(e["height"], 6))
     if e["kind"] == "centerline":
         p = sorted([(round(e["x1"], 6), round(e["y1"], 6)), (round(e["x2"], 6), round(e["y2"], 6))])
         return ("centerline", e["layer"], p[0], p[1])
@@ -65,3 +68,28 @@ def test_loaded_ir_passes_ir2dxf_schema_gate(servo_ir: dict, tmp_path) -> None:
     # parse 会做全量校验并附 census；坏 IR 在这里就炸
     parsed = ir_mod.parse(json.loads(json.dumps(ir2)))
     assert parsed["census"] == {"centerline": 2, "circle": 5, "dimension": 2, "plate": 1}
+
+
+def test_pocket_roundtrip_zero_diff(servo_ir: dict, tmp_path) -> None:
+    """含口袋腔的 IR 往返：装载→导出→再装载逐实体签名零差异（M-H/H2 判据）。"""
+    import json
+
+    ir = copy.deepcopy(servo_ir)
+    ir["entities"].append({
+        "id": "pocket_1", "kind": "pocket", "layer": "CAD_SLOTS",
+        "x": -40, "y": -30, "width": 80, "height": 60,
+    })
+    dxf = tmp_path / "p.dxf"
+    _to_dxf(ir, dxf)
+    ir2, report = extract(__import__("ezdxf").readfile(str(dxf)))
+    assert report["unrecognized"] == []
+    assert ir2["layers"] == ir["layers"]
+    assert sorted(map(_sig, ir2["entities"])) == sorted(map(_sig, ir["entities"]))
+    # 再装载一轮幂等
+    dxf2 = tmp_path / "p2.dxf"
+    _to_dxf(ir2, dxf2)
+    ir3, report2 = extract(__import__("ezdxf").readfile(str(dxf2)))
+    assert report2["unrecognized"] == []
+    assert sorted(map(_sig, ir3["entities"])) == sorted(map(_sig, ir2["entities"]))
+    parsed = ir_mod.parse(json.loads(json.dumps(ir3)))
+    assert parsed["census"]["pocket"] == 1

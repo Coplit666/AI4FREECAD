@@ -103,8 +103,12 @@ def entity_signature(entity: dict) -> tuple:
     if kind == "slot":
         pts = capsule_points(entity["cx"], entity["cy"], entity["length"], entity["width"], entity["orientation"])
         return lwpolyline_signature(layer, pts, True)
+    if kind == "pocket":
+        # 口袋腔 = 锐角矩形（r=0），与 plate 同形态（x/y=左下角）、靠图层/语义区分
+        pts = rounded_rect_points(entity["x"], entity["y"], entity["width"], entity["height"], 0)
+        return lwpolyline_signature(layer, pts, True)
     if kind == "centerline":
         return line_signature(layer, entity["x1"], entity["y1"], entity["x2"], entity["y2"])
     if kind == "dimension":
         return dimension_signature(layer, entity["axis"], entity["x1"], entity["y1"], entity["x2"], entity["y2"])
-    raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控五类之内")
+    raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控六类之内")

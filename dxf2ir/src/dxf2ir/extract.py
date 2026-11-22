@@ -1,9 +1,10 @@
 """DXF → 受控 IR 提取（模板约束识别，fail-closed）。
 
-识别范围刻意收窄：只认 IR 五类受控实体的确定性形状。
+识别范围刻意收窄：只认 IR 六类受控实体的确定性形状。
 - CIRCLE → circle
-- 闭合 LWPOLYLINE：矩形（4 顶点无凸度）→ plate；倒圆矩形（8 顶点 4 个 tan22.5° 凸度）→ plate；
-  胶囊槽（4 顶点 2 个 ±1 凸度）→ slot；轴对齐是硬前置；其余形状一律不认
+- 闭合 LWPOLYLINE：矩形（4 顶点无凸度）→ 按图层分流——外轮廓层（PLATE_LAYERS）上
+  是 plate，其余层是减料口袋腔 pocket（M-H/H2 模板约定）；倒圆矩形（8 顶点 4 个
+  tan22.5° 凸度）→ plate；胶囊槽（4 顶点 2 个 ±1 凸度）→ slot；轴对齐是硬前置；其余形状一律不认
 - LINE → centerline，**仅当所在图层线型为 CENTER**（线型随层的登记惯例）；其余图层不认
 - DIMENSION 线性（dimtype&7==0，角度 0/90）→ dimension；其余类型/角度不认
 - 认不出的实体按 (类型×图层) 聚合进报告，附 handle——一条不丢，明说不猜（主仓 M6 口径）
@@ -22,6 +23,8 @@ SOURCE = "dxf2ir"
 
 LINE_TYPES = ("CONTINUOUS", "CENTER", "DASHED")
 INFRASTRUCTURE_LAYERS = {"0", "Defpoints"}
+# 基板外轮廓层清单（模板约定）：这些层上的锐角矩形 = plate，其余层 = pocket 口袋腔
+PLATE_LAYERS = {"CAD_OUTLINE"}
 
 BULGE_90 = math.tan(math.pi / 8)  # 90° 圆弧凸度（倒圆矩形的角弧）
 COORD_TOL = 1e-6
@@ -142,18 +145,34 @@ def extract_lwpolyline(entity, handle: str) -> tuple[dict | None, str | None]:
             None,
         )
 
-    # 矩形：4 顶点无凸度
+    # 矩形：4 顶点无凸度 → 按图层分流（M-H/H2 模板约定）：
+    # 外轮廓层（PLATE_LAYERS）上的矩形 = 基板 plate；其余层上的矩形 = 减料口袋腔 pocket。
+    # 图层清单是模板约定的一部分，显式常量、不静默猜。
     if n == 4 and not nonzero:
+        if entity.dxf.layer in PLATE_LAYERS:
+            return (
+                {
+                    "id": _poly_id("plate", handle),
+                    "kind": "plate",
+                    "layer": entity.dxf.layer,
+                    "x": x0,
+                    "y": y0,
+                    "width": w,
+                    "height": h,
+                    "cornerRadius": 0,
+                    "sourceStepId": SOURCE,
+                },
+                None,
+            )
         return (
             {
-                "id": _poly_id("plate", handle),
-                "kind": "plate",
+                "id": _poly_id("pocket", handle),
+                "kind": "pocket",
                 "layer": entity.dxf.layer,
                 "x": x0,
                 "y": y0,
                 "width": w,
                 "height": h,
-                "cornerRadius": 0,
                 "sourceStepId": SOURCE,
             },
             None,

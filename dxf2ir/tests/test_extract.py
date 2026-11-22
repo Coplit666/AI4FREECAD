@@ -1,4 +1,4 @@
-"""提取：五类受控形状识别 + fail-closed 不识别清单 + 图层账目。"""
+"""提取：六类受控形状识别 + fail-closed 不识别清单 + 图层账目。"""
 from __future__ import annotations
 
 import copy
@@ -81,6 +81,32 @@ def test_plain_rect_plate_and_vertical_capsule(tmp_path) -> None:
     plate = next(e for e in ir["entities"] if e["kind"] == "plate")
     assert (plate["width"], plate["height"], plate["cornerRadius"]) == (100, 50, 0)
     assert report["unrecognized"] == []
+
+
+def test_rect_layer_split_plate_vs_pocket(tmp_path) -> None:
+    """M-H/H2 模板约定：锐角矩形按图层分流——CAD_OUTLINE 上是 plate，其余层是 pocket。"""
+    doc = ezdxf.new("R2013", setup=True)
+    doc.layers.add("CAD_OUTLINE", color=7)
+    doc.layers.add("CAD_SLOTS", color=7)
+    doc.layers.add("CAD_CUSTOM_JIG", color=7)
+    msp = doc.modelspace()
+    # 外轮廓层矩形 → plate
+    msp.add_lwpolyline([(0, 0), (100, 0), (100, 60), (0, 60)], close=True, dxfattribs={"layer": "CAD_OUTLINE"})
+    # 铣削特征层矩形 → pocket
+    msp.add_lwpolyline([(20, 10), (60, 10), (60, 40), (20, 40)], close=True, dxfattribs={"layer": "CAD_SLOTS"})
+    # 自定义层矩形 → pocket（非外轮廓层即减料语义）
+    msp.add_lwpolyline([(70, 20), (90, 20), (90, 35), (70, 35)], close=True, dxfattribs={"layer": "CAD_CUSTOM_JIG"})
+
+    ir, report = extract(doc)
+    assert report["unrecognized"] == []
+    plates = [e for e in ir["entities"] if e["kind"] == "plate"]
+    pockets = [e for e in ir["entities"] if e["kind"] == "pocket"]
+    assert len(plates) == 1 and plates[0]["layer"] == "CAD_OUTLINE"
+    assert len(pockets) == 2
+    slot_layer = next(e for e in pockets if e["layer"] == "CAD_SLOTS")
+    assert (slot_layer["x"], slot_layer["y"], slot_layer["width"], slot_layer["height"]) == (20, 10, 40, 30)
+    custom = next(e for e in pockets if e["layer"] == "CAD_CUSTOM_JIG")
+    assert (custom["width"], custom["height"]) == (20, 15)
 
 
 def test_unrecognized_entities_are_listed_not_dropped(servo_ir: dict) -> None:

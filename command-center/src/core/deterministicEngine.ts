@@ -533,6 +533,63 @@ export function validateStepAgainstContext(
     }
   }
 
+  if (step.moduleId === 'CUT_RECT_POCKET') {
+    const w = Number(step.params.width);
+    const h = Number(step.params.height);
+    const ox = Number(step.params.offsetX);
+    const oy = Number(step.params.offsetY);
+    const layerCheck = checkLayerName(step.params.layer, step.stepId, rules);
+    if (layerCheck) results.push(layerCheck);
+
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 5 || h < 5) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: 'RULE_POCKET_GEOMETRY',
+        ruleName: '口袋腔几何约束',
+        severity: 'block',
+        field: w < 5 ? 'width' : 'height',
+        suggestedValue: 20,
+        message: '口袋腔宽与高必须为 >= 5mm 的有效数值。',
+      });
+    }
+
+    if (!nextPlate) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: clearanceRule?.id || 'RULE_MIN_EDGE_CLEARANCE',
+        ruleName: clearanceRule?.name || '最小边距净空安全',
+        severity: 'block',
+        message: '切削口袋腔前必须先生成基准基板。',
+      });
+    } else if (Number.isFinite(w) && Number.isFinite(h)) {
+      const minWall = Math.min(
+        nextPlate.width / 2 + ox - w / 2,
+        nextPlate.width / 2 - ox - w / 2,
+        nextPlate.height / 2 + oy - h / 2,
+        nextPlate.height / 2 - oy - h / 2
+      );
+      if (clearanceRule?.enabled && minWall < minClearance) {
+        results.push({
+          stepId: step.stepId,
+          ruleId: clearanceRule.id,
+          ruleName: clearanceRule.name,
+          severity: clearanceRule.severity,
+          field: 'width',
+          message: `口袋腔边缘距基板边界净空仅 ${minWall.toFixed(1)}mm，低于最小安全壁厚 ${minClearance}mm。`,
+        });
+      }
+    }
+
+    if (Number.isFinite(ox)) {
+      const gox = checkGridAlignment(step.stepId, 'offsetX', ox, rules);
+      if (gox) results.push(gox);
+    }
+    if (Number.isFinite(oy)) {
+      const goy = checkGridAlignment(step.stepId, 'offsetY', oy, rules);
+      if (goy) results.push(goy);
+    }
+  }
+
   if (step.moduleId === 'ADD_CENTERLINES' || step.moduleId === 'ADD_LINEAR_DIMENSION') {
     const layerCheck = checkLayerName(step.params.layer, step.stepId, rules);
     if (layerCheck) results.push(layerCheck);
@@ -851,6 +908,28 @@ export function executePlanStep(
     });
     lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_RECTANG" "${ox - length / 2},${oy - width / 2}" "${ox + length / 2},${oy + width / 2}")`;
     summary = `生成 ${length}×${width}mm ${orientation === 'horizontal' ? '水平' : '垂直'}腰形槽`;
+  }
+
+  if (step.moduleId === 'CUT_RECT_POCKET') {
+    const width = snap(Number(step.params.width));
+    const height = snap(Number(step.params.height));
+    const ox = snap(Number(step.params.offsetX));
+    const oy = snap(Number(step.params.offsetY));
+    const layer = String(step.params.layer || 'CAD_SLOTS');
+    nextDoc.layers = ensureLayer(nextDoc.layers, layer, 'CONTINUOUS', '#2DD4BF');
+
+    nextDoc.entities.push({
+      id: `pocket_${step.stepId}`,
+      kind: 'pocket',
+      layer,
+      x: ox - width / 2,
+      y: oy - height / 2,
+      width,
+      height,
+      sourceStepId: step.stepId,
+    });
+    lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_RECTANG" "${ox - width / 2},${oy - height / 2}" "${ox + width / 2},${oy + height / 2}")`;
+    summary = `切削 ${width}×${height}mm 矩形口袋腔 @ (${ox}, ${oy})`;
   }
 
   if (step.moduleId === 'ADD_CENTERLINES') {

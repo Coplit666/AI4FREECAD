@@ -24,6 +24,8 @@ export function entitySignature(e: CadEntity): string {
         return { cx: e.cx, cy: e.cy, d: e.diameter };
       case 'slot':
         return { cx: e.cx, cy: e.cy, len: e.length, w: e.width, o: e.orientation };
+      case 'pocket':
+        return { x: e.x, y: e.y, w: e.width, h: e.height };
       case 'centerline': {
         const p = [
           [e.x1, e.y1],
@@ -46,6 +48,8 @@ export function entitySummary(e: CadEntity): string {
       return `Ø${e.diameter} mm @ (${e.cx}, ${e.cy})`;
     case 'slot':
       return `腰形槽 ${e.length}×${e.width} mm（${e.orientation === 'horizontal' ? '水平' : '垂直'}）@ (${e.cx}, ${e.cy})`;
+    case 'pocket':
+      return `矩形口袋腔 ${e.width}×${e.height} mm @ 中心 (${e.x + e.width / 2}, ${e.y + e.height / 2})`;
     case 'centerline':
       return `中心线 (${e.x1}, ${e.y1}) → (${e.x2}, ${e.y2})`;
     case 'dimension':

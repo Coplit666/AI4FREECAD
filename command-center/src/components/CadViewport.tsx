@@ -95,6 +95,8 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
         return `${entity.role === 'center_bore' ? '主轴定位孔' : '安装孔'} Ø${entity.diameter} mm @ (${entity.cx}, ${entity.cy})`;
       case 'slot':
         return `腰形槽 ${entity.length}×${entity.width} mm (${entity.orientation === 'horizontal' ? '水平' : '垂直'}) @ (${entity.cx}, ${entity.cy})`;
+      case 'pocket':
+        return `矩形口袋腔 ${entity.width}×${entity.height} mm @ 中心 (${entity.x + entity.width / 2}, ${entity.y + entity.height / 2})`;
       case 'centerline':
         return `基准中心线 (${entity.x1}, ${entity.y1}) → (${entity.x2}, ${entity.y2})`;
       case 'dimension':
@@ -307,6 +309,29 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     fillOpacity="0.85"
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 1.6 : 1.1}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setSelectedEntityId(entity.id);
+                    }}
+                    className="cursor-pointer"
+                  />
+                );
+              }
+
+              // 矩形口袋腔：锐角矩形 + 虚线描边 + 半透明填充（与基板实线区分减料语义）
+              if (entity.kind === 'pocket') {
+                return (
+                  <rect
+                    key={entity.id}
+                    x={entity.x}
+                    y={entity.y}
+                    width={entity.width}
+                    height={entity.height}
+                    fill={strokeColor}
+                    fillOpacity="0.25"
+                    stroke={strokeColor}
+                    strokeWidth={isSelected ? 1.6 : 1.1}
+                    strokeDasharray="4 2"
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);

@@ -17,12 +17,13 @@
  *    孔阵：  "四角 2x2 布置 Ø6mm 安装孔（边距 15mm）"
  *    槽：    "开 90x14mm 的水平腰形槽"（含 X/Y 偏移；多槽 matchAll，动词后允许
  *            "一个/一条/一道"量词）
+ *    口袋腔： "挖 60x40mm 的矩形腔" / "铣 60x40 的减料腔"（M-H/H2，与槽同款偏移窗口）
  *    中心线： "生成中心线"
  *    标注：  "水平外廓标注" / "垂直高度标注" / "标注水平外廓和垂直高度"（两者都提→两条）
  *
  *  编辑/删除类请求（"改成 240"/"删除中心孔"）不做骨架创建——fail-closed 回退 LLM。
  *
- *  产出模块顺序固定：基板→倒圆→主孔→PCD 圆周孔阵→矩形孔阵→槽→中心线→标注
+ *  产出模块顺序固定：基板→倒圆→主孔→PCD 圆周孔阵→矩形孔阵→槽→口袋腔→中心线→标注
  *  （与规则门禁同构）。纯函数，node:test 可单测。
  */
 
@@ -270,36 +271,45 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   }
 
   // 腰形槽：动词（可带"一个/一条/一道"量词）+ L×W + 可选方向与偏移，matchAll 按文本序。
-  // 偏移只扫本子句内、动词之前的前缀段（"在 X=+40 处开…"）——固定 24 字符窗口会跨子句
-  // 把邻近主孔的坐标串给槽（B4-07 回归），且匹配段内 "90X14" 的 X 也不得当偏移。
-  const slotRe = new RegExp(
-    `(?:开|切削|铣|加工)\\s*(?:一个|一条|一道)?\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(水平|垂直)?\\s*(?:腰形|定位|调节)?槽`,
-    'g'
-  );
+  // 偏移取法与主孔/PCD 同款：坐标前缀（"在 X=+40 处"/"在 X=-40，Y=30 处"双坐标子句）
+  // 并入匹配段后段内解析，段重叠去重——固定窗口跨子句串坐标（B4-07 回归教训）。
+  const slotCore = `(?:开|切削|铣|加工)\\s*(?:一个|一条|一道)?\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(水平|垂直)?\\s*(?:腰形|定位|调节)?槽`;
+  const slotPatterns = [
+    new RegExp(
+      `(?:在|于)?\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM}(?:\\s*[，,]\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM})?\\s*处[^。；，]*?${slotCore}`,
+      'g'
+    ),
+    new RegExp(slotCore, 'g'),
+  ];
+  const slotMatches: Array<{ start: number; end: number; length: number; width: number; orientation: 'horizontal' | 'vertical' }> = [];
+  for (const re of slotPatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      slotMatches.push({
+        start: m.index,
+        end: m.index + m[0].length,
+        length: Number(m[1]),
+        width: Number(m[2]),
+        orientation: m[3] === '垂直' ? 'vertical' : 'horizontal',
+      });
+    }
+  }
+  slotMatches.sort((a, b) => a.start - b.start);
   const slots: Array<{ length: number; width: number; orientation: 'horizontal' | 'vertical'; ox: number; oy: number }> =
     [];
-  let slotM: RegExpExecArray | null;
-  while ((slotM = slotRe.exec(text)) !== null) {
-    const length = Number(slotM[1]);
-    const width = Number(slotM[2]);
-    const orientation = slotM[3] === '垂直' ? 'vertical' : 'horizontal';
-    const clauseStart = (() => {
-      let s = 0;
-      for (let i = 0; i < slotM.index; i++) {
-        const ch = text[i];
-        if (ch === '，' || ch === '。' || ch === '；' || ch === '！' || ch === '？') s = i + 1;
-      }
-      return s;
-    })();
-    const prefix = text.slice(clauseStart, slotM.index);
+  const slotSpans: Array<[number, number]> = [];
+  for (const sm of slotMatches) {
+    if (slotSpans.some(([ss, se]) => sm.start < se && ss < sm.end)) continue; // 重叠段去重
+    const span = text.slice(sm.start, sm.end);
     slots.push({
-      length,
-      width,
-      orientation,
-      ox: axisOffset(prefix, 'X'),
-      oy: axisOffset(prefix, 'Y'),
+      length: sm.length,
+      width: sm.width,
+      orientation: sm.orientation,
+      ox: axisOffset(span, 'X'),
+      oy: axisOffset(span, 'Y'),
     });
-    claimInside(slotM.index, slotM.index + slotM[0].length);
+    claimInside(sm.start, sm.end);
+    slotSpans.push([sm.start, sm.end]);
   }
 
   // ---- 基板锚点：首个未被特征占用且 ≥20×20 的尺寸对 ----
@@ -315,7 +325,7 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   }
   const base = pairs[baseIndex];
 
-  // ---- 组装（模块顺序固定：基板→倒圆→主孔→孔阵→槽→中心线→标注）----
+  // ---- 组装（模块顺序固定：基板→倒圆→主孔→PCD→孔阵→槽→口袋腔→中心线→标注）----
   const steps: SkeletonStep[] = [];
   const parts: string[] = [];
 
@@ -376,6 +386,53 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
       params: { length, width, offsetX: ox, offsetY: oy, orientation, layer: 'CAD_SLOTS' },
     });
     parts.push(`腰形槽 ${length}×${width}`);
+  }
+
+  // 矩形口袋腔（M-H/H2）：动词（可带量词）+ W×H + 腔类名词，matchAll 按文本序；
+  // 偏移取法与槽同款：坐标前缀并入匹配段（含双坐标子句）+ 段重叠去重
+  const pocketCore = `(?:挖|切削|铣|开)\\s*(?:一个|一条|一道)?\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm|毫米)?\\s*的?\\s*(?:矩形|口袋|袋|减料)?腔`;
+  const pocketPatterns = [
+    new RegExp(
+      `(?:在|于)?\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM}(?:\\s*[，,]\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM})?\\s*处[^。；，]*?${pocketCore}`,
+      'g'
+    ),
+    new RegExp(pocketCore, 'g'),
+  ];
+  const pocketMatches: Array<{ start: number; end: number; width: number; height: number }> = [];
+  for (const re of pocketPatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      pocketMatches.push({
+        start: m.index,
+        end: m.index + m[0].length,
+        width: Number(m[1]),
+        height: Number(m[2]),
+      });
+    }
+  }
+  pocketMatches.sort((a, b) => a.start - b.start);
+  const pockets: Array<{ width: number; height: number; ox: number; oy: number }> = [];
+  const pocketSpans: Array<[number, number]> = [];
+  for (const pk of pocketMatches) {
+    if (pocketSpans.some(([ps, pe]) => pk.start < pe && ps < pk.end)) continue; // 重叠段去重
+    const span = text.slice(pk.start, pk.end);
+    pockets.push({
+      width: pk.width,
+      height: pk.height,
+      ox: axisOffset(span, 'X'),
+      oy: axisOffset(span, 'Y'),
+    });
+    claimInside(pk.start, pk.end);
+    pocketSpans.push([pk.start, pk.end]);
+  }
+  for (const { width, height, ox, oy } of pockets) {
+    steps.push({
+      moduleId: 'CUT_RECT_POCKET',
+      rationale: `切削 ${width}×${height}mm 矩形口袋腔 @ (${ox}, ${oy})（确定性解析）`,
+      enabled: true,
+      params: { width, height, offsetX: ox, offsetY: oy, layer: 'CAD_SLOTS' },
+    });
+    parts.push(`口袋腔 ${width}×${height}`);
   }
 
   // 中心线

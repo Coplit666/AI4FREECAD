@@ -69,3 +69,34 @@ def test_color_drift_is_note_not_red(servo_ir: dict, tmp_path) -> None:
     # 几何全对，仅颜色漂移 → green + note（颜色是显示属性，不是图数）
     assert result["status"] == "green"
     assert any("颜色漂移" in n and "CAD_HOLES" in n for n in result["notes"])
+
+
+def test_pocket_roundtrip_green(servo_ir: dict, tmp_path) -> None:
+    """含口袋腔的 IR → DXF → 回读对账全绿（M-H/H2：pocket 与 plate 同形态签名）。"""
+    ir = copy.deepcopy(servo_ir)
+    ir["entities"].append({
+        "id": "pocket_1", "kind": "pocket", "layer": "CAD_SLOTS",
+        "x": -40, "y": -30, "width": 80, "height": 60,
+    })
+    dxf = tmp_path / "p.dxf"
+    _build_to_file(ir, dxf)
+    result = reconcile(dxf, parse(ir))
+    assert result["status"] == "green"
+    assert result["matched"] == 11
+    assert result["missing"] == [] and result["extra"] == []
+
+
+def test_pocket_geometry_drift_detected(servo_ir: dict, tmp_path) -> None:
+    ir = copy.deepcopy(servo_ir)
+    ir["entities"].append({
+        "id": "pocket_1", "kind": "pocket", "layer": "CAD_SLOTS",
+        "x": -40, "y": -30, "width": 80, "height": 60,
+    })
+    dxf = tmp_path / "pd.dxf"
+    _build_to_file(ir, dxf)
+    tampered = copy.deepcopy(ir)
+    pk = next(e for e in tampered["entities"] if e["id"] == "pocket_1")
+    pk["width"] = 90  # 腔宽漂移
+    result = reconcile(dxf, parse(tampered))
+    assert result["status"] == "red"
+    assert len(result["missing"]) == 1 and len(result["extra"]) == 1
