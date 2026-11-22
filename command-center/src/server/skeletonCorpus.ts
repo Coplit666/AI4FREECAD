@@ -210,4 +210,48 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     expect: [plate(240, 160), fillet(10), centerlines(), dimV()],
     note: '"外形尺寸"引导的尺寸对',
   },
+
+  // ===== B2 桶：倒圆语序反转 + 主孔变体/多孔/偏移窗口化 =====
+  {
+    id: 'B2-01',
+    category: 'variant',
+    prompt: '设计一块 200x140mm 基板，R8 圆角，生成中心线。',
+    expect: [plate(200, 140), fillet(8), centerlines()],
+    note: '倒圆语序反转："R8 圆角"（半径在前）',
+  },
+  {
+    id: 'B2-02',
+    category: 'variant',
+    prompt: '设计一块 220x160mm 基板，正中钻 Ø28mm 的通孔，生成中心线。',
+    expect: [plate(220, 160), bore(28), centerlines()],
+    note: '主孔"正中"变体 + "的通孔"名词（原解析器只认"中心"）',
+  },
+  {
+    id: 'B2-03',
+    category: 'variant',
+    prompt: '设计一块 220x160mm 基板，居中开 Ø30 定位孔，加垂直高度标注。',
+    expect: [plate(220, 160), bore(30), dimV()],
+    note: '主孔"居中"变体 + 无单位孔径',
+  },
+  {
+    id: 'B2-04',
+    category: 'combo',
+    prompt: '设计一块 300x200mm 基板，中心开 Ø40mm 主孔，在 X=-80 处钻 Ø12mm 销孔，生成中心线。',
+    expect: [plate(300, 200), bore(40), bore(12, -80, 0), centerlines()],
+    note: '双主孔各取各的偏移（旧实现全文扫描 X= 会把 -80 串给中心孔）',
+  },
+  {
+    id: 'B2-05',
+    category: 'variant',
+    prompt: '设计一块 280x180mm 基板，在 X=60，Y=-40 处钻 Ø10mm 销孔，生成中心线。',
+    expect: [plate(280, 180), bore(10, 60, -40), centerlines()],
+    note: '纯坐标句式双偏移（在 X=…，Y=… 处），无中心关键词',
+  },
+  {
+    id: 'B2-06',
+    category: 'omission',
+    prompt: '设计一块 180x120mm 基板，中央开 Ø22mm 过孔。',
+    expect: [plate(180, 120), bore(22)],
+    note: '主孔"中央"变体',
+  },
 ];

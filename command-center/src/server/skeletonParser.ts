@@ -116,15 +116,46 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
 
   // ---- 特征抽取（先于基板选择）----
 
-  // 倒圆
-  const fillet = firstNum(text, new RegExp(`(?:倒圆|圆角)\\s*R\\s*(${NUM})`));
+  // 倒圆（两种语序："倒圆/圆角 R n" 与 "R n 圆角/倒圆"）
+  const filletM = new RegExp(
+    `(?:(?:倒圆|圆角)\\s*R\\s*(${NUM})|R\\s*(${NUM})\\s*的?(?:倒圆|圆角))`
+  ).exec(text);
+  const fillet = filletM ? Number(filletM[1] ?? filletM[2]) : null;
 
-  // 主孔（中心孔）：关键词"中心…开 Ød …孔"，含可选 X/Y 偏移
-  const boreRe = new RegExp(
-    `中心[^。；，]*?(?:开|钻|加工)\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?[^，。；]*?(?:孔|过孔)`
-  );
-  const boreM = boreRe.exec(text);
-  const boreDia = boreM ? Number(boreM[1]) : null;
+  // 主孔：两类句式 matchAll，按文本序输出、段重叠去重——
+  //   ① 中心/正中/中央/居中 …开/钻/加工 Ød …孔（"中心右侧 X=+50 处开…"同属此类）
+  //   ② (在/于) X/Y 坐标 …处 …开/钻/加工 Ød …孔
+  // 偏移一律从各自匹配段内解析（不再全文扫描：多孔提示互不串偏移）
+  const boreMatches: Array<{ start: number; end: number; dia: number; ox: number; oy: number }> = [];
+  const boreTail = `\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?[^，。；]*?(?:孔|过孔)`;
+  const borePatterns = [
+    new RegExp(`(?:中心|正中|中央|居中)[^。；，]*?(?:开|钻|加工)${boreTail}`, 'g'),
+    new RegExp(
+      `(?:在|于)?\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM}(?:\\s*[，,]\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM})?\\s*处[^。；，]*?(?:开|钻|加工)${boreTail}`,
+      'g'
+    ),
+  ];
+  for (const re of borePatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      boreMatches.push({
+        start: m.index,
+        end: m.index + m[0].length,
+        dia: Number(m[1]),
+        ox: 0,
+        oy: 0,
+      });
+    }
+  }
+  boreMatches.sort((a, b) => a.start - b.start);
+  const bores: Array<{ dia: number; ox: number; oy: number }> = [];
+  const boreSpans: Array<[number, number]> = [];
+  for (const bm of boreMatches) {
+    if (boreSpans.some(([s, e]) => bm.start < e && s < bm.end)) continue; // 重叠段去重
+    const span = text.slice(bm.start, bm.end);
+    bores.push({ dia: bm.dia, ox: axisOffset(span, 'X'), oy: axisOffset(span, 'Y') });
+    boreSpans.push([bm.start, bm.end]);
+  }
 
   // 孔阵：N×M 邻接 Ød 安装孔；边距取"边距 m"
   const arrayRe = new RegExp(
@@ -200,16 +231,14 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     parts.push(`倒圆 R${fillet}`);
   }
 
-  if (boreDia !== null) {
-    const ox = axisOffset(text, 'X');
-    const oy = axisOffset(text, 'Y');
+  for (const { dia, ox, oy } of bores) {
     steps.push({
       moduleId: 'CUT_CENTER_BORE',
-      rationale: `中心开设 Ø${boreDia}mm 定位主孔 @ (${ox}, ${oy})（确定性解析）`,
+      rationale: `中心开设 Ø${dia}mm 定位主孔 @ (${ox}, ${oy})（确定性解析）`,
       enabled: true,
-      params: { diameter: boreDia, offsetX: ox, offsetY: oy, layer: 'CAD_HOLES' },
+      params: { diameter: dia, offsetX: ox, offsetY: oy, layer: 'CAD_HOLES' },
     });
-    parts.push(`主孔 Ø${boreDia} @ (${ox}, ${oy})`);
+    parts.push(`主孔 Ø${dia} @ (${ox}, ${oy})`);
   }
 
   if (arraySpec) {
