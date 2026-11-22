@@ -15,7 +15,7 @@ import {
   resolveLlmModel,
 } from './llmProvider.ts';
 import { load_rules_dir, RuleFileError } from './src/server/ruleLoader.ts';
-import { parseSkeletonPlan } from './src/server/skeletonParser.ts';
+import { parseSkeletonWithDiagnosis } from './src/server/skeletonParser.ts';
 import {
   createInitialDocumentState,
   validatePlanDeterministically,
@@ -37,13 +37,15 @@ const EXEC_TIMEOUT_MS = 60000;
 
 const VALID_MODULE_IDS = new Set<string>(INITIAL_CAD_MODULES.map((m) => m.id));
 
-/** LLM 塌缩观测（F1）：进程生命周期内的规划请求数 / 采样数 / 失败采样数 */
+/** LLM 塌缩观测（F1）+ 骨架命中观测（G3）：进程生命周期内的规划请求数 / 采样数 /
+ *  失败采样数 / 骨架直出命中数 / 骨架未命中原因分布（指导词汇扩展优先级） */
 const llmStats = {
   since: new Date().toISOString(),
   requests: 0,
   samples: 0,
   failedSamples: 0,
   skeletonHits: 0,
+  skeletonMisses: {} as Record<string, number>,
 };
 
 interface PlanParsed {
@@ -292,6 +294,7 @@ async function startServer() {
         samples: llmStats.samples,
         failedSamples: llmStats.failedSamples,
         skeletonHits: llmStats.skeletonHits,
+        skeletonMisses: llmStats.skeletonMisses,
       },
     });
   });
@@ -328,18 +331,20 @@ async function startServer() {
       }
 
       // F4 确定性骨架解析器（首选）：模板需求零 LLM 调用直出——零塌缩零幻觉零等待；
-      // 解析不出基板锚点的自由文本回退 LLM 路径（best-of-N + 门禁）。
-      const skeleton = parseSkeletonPlan(prompt);
-      if (skeleton) {
+      // 解析不出的自由文本回退 LLM 路径（best-of-N + 门禁），miss 原因计入观测（G3）。
+      const skeletonResult = parseSkeletonWithDiagnosis(prompt);
+      if (skeletonResult.plan) {
         llmStats.skeletonHits++;
         res.json({
-          intentSummary: skeleton.intentSummary,
-          steps: skeleton.steps,
+          intentSummary: skeletonResult.plan.intentSummary,
+          steps: skeletonResult.plan.steps,
           skeleton: true,
           llm: { model: '(deterministic parser)', baseUrl: null, consensus: null },
         });
         return;
       }
+      const skeletonMiss = skeletonResult.miss?.reason ?? 'unknown';
+      llmStats.skeletonMisses[skeletonMiss] = (llmStats.skeletonMisses[skeletonMiss] ?? 0) + 1;
 
       const config = readLlmConfig();
       if (!config) {
@@ -444,6 +449,8 @@ async function startServer() {
       res.json({
         intentSummary: best.intentSummary || '已完成工程语义拆解并生成模块化执行计划。',
         steps: best.steps,
+        skeleton: false,
+        skeletonMiss,
         llm: {
           model,
           baseUrl: config.baseUrl,

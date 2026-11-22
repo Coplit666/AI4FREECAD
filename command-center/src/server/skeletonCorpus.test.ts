@@ -8,7 +8,7 @@ import { INITIAL_CAD_MODULES } from '../core/cadCatalog';
  *  正例钉 moduleId + params + enabled（rationale/intentSummary 属展示文本不比对，
  *  但 intentSummary 必须明示"确定性解析"来源）；负例钉 null（干净回退 LLM）。 */
 
-const KNOWN_MODULE_IDS = new Set(INITIAL_CAD_MODULES.map((m) => m.id));
+const KNOWN_MODULE_IDS = new Set<string>(INITIAL_CAD_MODULES.map((m) => m.id));
 
 test('语料库自检：id 唯一、moduleId 全在引擎词汇表内、null 期望只出现在 negative 桶', () => {
   const seen = new Set<string>();
