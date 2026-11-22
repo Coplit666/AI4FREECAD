@@ -6,6 +6,7 @@ export type CadModuleId =
   | 'ARRAY_MOUNTING_HOLES'
   | 'ARRAY_PCD_HOLES'
   | 'CUT_CENTER_BORE'
+  | 'CUT_COUNTERBORE'
   | 'CUT_KEYWAY_SLOT'
   | 'CUT_RECT_POCKET'
   | 'ADD_CORNER_FILLET'
@@ -107,7 +108,8 @@ export interface CadCircleEntity {
   cx: number;
   cy: number;
   diameter: number;
-  role: 'mounting_hole' | 'center_bore';
+  /** 沉头孔=同心双圆复合：counterbore_face 大径沉头 / counterbore_pilot 小径通孔（M-H/H3） */
+  role: 'mounting_hole' | 'center_bore' | 'counterbore_face' | 'counterbore_pilot';
   sourceStepId: string;
 }
 

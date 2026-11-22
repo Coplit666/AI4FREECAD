@@ -209,3 +209,56 @@ test('PCD hole array blocked when count out of range or PCD not larger than hole
     validation.checksByStep['s3'].some((c) => c.ruleId === 'RULE_PCD_GEOMETRY' && c.field === 'pcdDiameter')
   );
 });
+
+test('counterbore executes as concentric double circles (face + pilot)', () => {
+  const plateStep = createPlanStepFromModule('DRAW_BASE_PLATE', 's1', 'base', {
+    width: 220,
+    height: 160,
+    layer: 'CAD_OUTLINE',
+  });
+  const cbStep = createPlanStepFromModule('CUT_COUNTERBORE', 's2', 'counterbore', {
+    counterboreDiameter: 12,
+    pilotDiameter: 5,
+    offsetX: 0,
+    offsetY: 0,
+    layer: 'CAD_HOLES',
+  });
+
+  const doc = createInitialDocumentState();
+  const validation = validatePlanDeterministically([plateStep, cbStep], INITIAL_DETERMINISTIC_RULES, doc);
+  assert.equal(validation.totalBlocks, 0);
+
+  const exec = executeFullPlan(doc, [plateStep, cbStep], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  const circles = exec.nextDoc.entities.filter((e) => e.kind === 'circle');
+  assert.equal(circles.length, 2);
+  const face = circles.find((c) => c.kind === 'circle' && c.role === 'counterbore_face');
+  const pilot = circles.find((c) => c.kind === 'circle' && c.role === 'counterbore_pilot');
+  assert.ok(face && pilot);
+  assert.equal(face.diameter, 12);
+  assert.equal(pilot.diameter, 5);
+  assert.equal(face.cx, pilot.cx);
+  assert.equal(face.cy, pilot.cy);
+});
+
+test('counterbore blocked when counterbore diameter is not larger than pilot', () => {
+  const plateStep = createPlanStepFromModule('DRAW_BASE_PLATE', 's1', 'base', {
+    width: 200,
+    height: 150,
+    layer: 'CAD_OUTLINE',
+  });
+  const badCb = createPlanStepFromModule('CUT_COUNTERBORE', 's2', 'inverted diameters', {
+    counterboreDiameter: 4,
+    pilotDiameter: 10,
+    offsetX: 0,
+    offsetY: 0,
+    layer: 'CAD_HOLES',
+  });
+
+  const doc = createInitialDocumentState();
+  const validation = validatePlanDeterministically([plateStep, badCb], INITIAL_DETERMINISTIC_RULES, doc);
+  assert.equal(validation.stepStatuses['s2'], 'blocked');
+  assert.ok(
+    validation.checksByStep['s2'].some((c) => c.ruleId === 'RULE_COUNTERBORE_GEOMETRY' && c.severity === 'block')
+  );
+});

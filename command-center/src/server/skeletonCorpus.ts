@@ -64,6 +64,11 @@ const pocket = (width: number, height: number, offsetX = 0, offsetY = 0): Skelet
   params: { width, height, offsetX, offsetY, layer: 'CAD_SLOTS' },
 });
 
+const counterbore = (cbDia: number, pilotDia: number, offsetX = 0, offsetY = 0): SkeletonStepSpec => ({
+  moduleId: 'CUT_COUNTERBORE',
+  params: { counterboreDiameter: cbDia, pilotDiameter: pilotDia, offsetX, offsetY, layer: 'CAD_HOLES' },
+});
+
 const slot = (
   length: number,
   width: number,
@@ -456,6 +461,43 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     expect: [plate(300, 200), slot(60, 10, 'horizontal', -50, 20), centerlines()],
     note: '回归：槽的双坐标子句（X=-50，Y=20 内含逗号）偏移完整并入匹配段——旧子句窗口会把 X 丢在上一逗号子句',
   },
+
+  // ===== H3 桶：沉头孔（M-H，三类语式 + 主孔去重 + incomplete 守卫）=====
+  {
+    id: 'H3-01',
+    category: 'variant',
+    prompt: '设计一块 220x160mm 基板，Ø12 沉头孔，通孔 Ø5，生成中心线。',
+    expect: [plate(220, 160), counterbore(12, 5), centerlines()],
+    note: '"Ød 沉头孔，通孔 Øp" 双句式（径/锚点跨逗号句窗关联）',
+  },
+  {
+    id: 'H3-02',
+    category: 'variant',
+    prompt: '设计一块 240x180mm 基板，沉头孔 Ø14/Ø6，标注水平外廓。',
+    expect: [plate(240, 180), counterbore(14, 6), dimH()],
+    note: '"沉头孔 Ød/Øp" 斜杠连写',
+  },
+  {
+    id: 'H3-03',
+    category: 'variant',
+    prompt: '设计一块 260x200mm 基板，中心打 Ø20 沉头 M8 螺栓孔，生成中心线。',
+    expect: [plate(260, 200), counterbore(20, 8), centerlines()],
+    note: '"Ød 沉头 M8 螺栓孔" M 公称通孔变体（"打"不在主孔动词表，避免误触发主孔）',
+  },
+  {
+    id: 'H3-04',
+    category: 'combo',
+    prompt: '设计一块 260x200mm 基板，中心钻 Ø20 沉头孔，通孔 Ø8。',
+    expect: [plate(260, 200), counterbore(20, 8)],
+    note: '回归：沉头占用段参与主孔去重——"中心钻 Ø20 沉头孔"只出沉头步、不得再出主孔步',
+  },
+  {
+    id: 'H3-05',
+    category: 'negative',
+    prompt: '设计一块 200x150mm 基板，打沉头孔。',
+    expect: null,
+    note: '有沉头意图但槽位不齐（无沉头径/通孔径）→ fail-closed 回退 LLM',
+  },
 ];
 
 // ---- G4 前端引导卡素材：骨架 miss 时的一键填入模板句式与原因人话 ----
@@ -487,6 +529,10 @@ export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }
     label: '基板+口袋腔',
     prompt: '设计一块 340x240mm 的底板，挖 80x50mm 的矩形口袋腔，开 90x14mm 的水平腰形槽，生成中心线。',
   },
+  {
+    label: '沉头孔',
+    prompt: '设计一块 220x160mm 的基板，打 Ø12 沉头孔、通孔 Ø5，生成中心线。',
+  },
 ];
 
 /** miss 原因 → 用户可读提示（skeletonParser 的 SkeletonMissReason 全覆盖 + unknown 兜底） */
@@ -496,5 +542,6 @@ export const SKELETON_MISS_HINTS: Record<string, string> = {
   'no-dimension-pair': '未识别到尺寸对（如 180x120 或"长 180 宽 120"）',
   'no-base-anchor': '尺寸对均无法作为基板锚点（需 ≥20×20mm 且未被孔阵/槽占用）',
   'incomplete-pcd': '圆周分布孔需要"孔数 + 孔径 + 分布圆直径"三要素齐备（如"分布圆 Ø120 上均布 6 个 Ø9mm 螺栓孔"）',
+  'incomplete-counterbore': '沉头孔需要"沉头径 + 通孔径"两要素齐备（如"Ø12 沉头孔，通孔 Ø5"）',
   unknown: '提示句式超出骨架词汇',
 };

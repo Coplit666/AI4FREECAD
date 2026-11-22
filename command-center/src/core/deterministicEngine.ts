@@ -483,6 +483,93 @@ export function validateStepAgainstContext(
     }
   }
 
+  if (step.moduleId === 'CUT_COUNTERBORE') {
+    const cb = Number(step.params.counterboreDiameter);
+    const pilot = Number(step.params.pilotDiameter);
+    const ox = Number(step.params.offsetX);
+    const oy = Number(step.params.offsetY);
+    const layerCheck = checkLayerName(step.params.layer, step.stepId, rules);
+    if (layerCheck) results.push(layerCheck);
+
+    // 两径各自过孔径域（复用 YAML 驱动的 RULE_HOLE_DIAMETER_RANGE 上限）
+    for (const [key, dia, min] of [
+      ['counterboreDiameter', cb, 4],
+      ['pilotDiameter', pilot, 2],
+    ] as const) {
+      if (!Number.isFinite(dia) || dia < min) {
+        results.push({
+          stepId: step.stepId,
+          ruleId: holeRangeRule?.id || 'RULE_HOLE_DIAMETER_RANGE',
+          ruleName: holeRangeRule?.name || '公称孔径加工域校验',
+          severity: 'block',
+          field: key,
+          suggestedValue: key === 'counterboreDiameter' ? 12 : 5,
+          message: `沉头孔${key === 'counterboreDiameter' ? '沉头' : '通孔'}直径必须 >= ${min}mm。`,
+        });
+      } else if (holeRangeRule?.enabled && dia > maxHoleDia) {
+        results.push({
+          stepId: step.stepId,
+          ruleId: holeRangeRule.id,
+          ruleName: holeRangeRule.name,
+          severity: holeRangeRule.severity,
+          field: key,
+          suggestedValue: maxHoleDia,
+          message: `沉头孔${key === 'counterboreDiameter' ? '沉头' : '通孔'}径 Ø${dia}mm 超出允许上限 (Ø${maxHoleDia}mm)。`,
+        });
+      }
+    }
+
+    // 径序约束（引擎内部几何块）：沉头径必须大于通孔径
+    if (Number.isFinite(cb) && Number.isFinite(pilot) && cb <= pilot) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: 'RULE_COUNTERBORE_GEOMETRY',
+        ruleName: '沉头孔几何约束',
+        severity: 'block',
+        field: 'counterboreDiameter',
+        suggestedValue: Math.ceil(pilot + 8),
+        message: `沉头径 Ø${cb}mm 必须大于通孔径 Ø${pilot}mm（否则退化为普通通孔）。`,
+      });
+    }
+
+    // 位置净空按大径（沉头面）四向检查，与主轴孔同口径
+    if (!nextPlate) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: clearanceRule?.id || 'RULE_MIN_EDGE_CLEARANCE',
+        ruleName: clearanceRule?.name || '最小边距净空安全',
+        severity: 'block',
+        message: '打沉头孔前必须先生成基准基板。',
+      });
+    } else if (Number.isFinite(cb)) {
+      const r = cb / 2;
+      const distLeft = nextPlate.width / 2 + ox - r;
+      const distRight = nextPlate.width / 2 - ox - r;
+      const distBottom = nextPlate.height / 2 + oy - r;
+      const distTop = nextPlate.height / 2 - oy - r;
+      const minWall = Math.min(distLeft, distRight, distBottom, distTop);
+      if (clearanceRule?.enabled && minWall < minClearance) {
+        results.push({
+          stepId: step.stepId,
+          ruleId: clearanceRule.id,
+          ruleName: clearanceRule.name,
+          severity: clearanceRule.severity,
+          field: 'counterboreDiameter',
+          message: `沉头面边缘距基板外廓最小净空仅 ${minWall.toFixed(1)}mm，违反最小壁厚 ${minClearance}mm 规则。`,
+        });
+      }
+    }
+
+    if (Number.isFinite(ox)) {
+      const gox = checkGridAlignment(step.stepId, 'offsetX', ox, rules);
+      if (gox) results.push(gox);
+    }
+    if (Number.isFinite(oy)) {
+      const goy = checkGridAlignment(step.stepId, 'offsetY', oy, rules);
+      if (goy) results.push(goy);
+    }
+  }
+
   if (step.moduleId === 'CUT_KEYWAY_SLOT') {
     const length = Number(step.params.length);
     const width = Number(step.params.width);
@@ -884,6 +971,39 @@ export function executePlanStep(
     });
     lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_CIRCLE" "${ox},${oy}" ${diameter / 2})`;
     summary = `生成主轴定位孔 Ø${diameter}mm @ (${ox}, ${oy})`;
+  }
+
+  if (step.moduleId === 'CUT_COUNTERBORE') {
+    const cbDia = Number(step.params.counterboreDiameter);
+    const pilotDia = Number(step.params.pilotDiameter);
+    const ox = snap(Number(step.params.offsetX));
+    const oy = snap(Number(step.params.offsetY));
+    const layer = String(step.params.layer || 'CAD_HOLES');
+    nextDoc.layers = ensureLayer(nextDoc.layers, layer, 'CONTINUOUS', '#38BDF8');
+
+    // 沉头孔 = 同心双圆（2D 图纸惯例）：大径沉头面 + 小径通孔
+    nextDoc.entities.push({
+      id: `cbface_${step.stepId}`,
+      kind: 'circle',
+      layer,
+      cx: ox,
+      cy: oy,
+      diameter: cbDia,
+      role: 'counterbore_face',
+      sourceStepId: step.stepId,
+    });
+    nextDoc.entities.push({
+      id: `cbpilot_${step.stepId}`,
+      kind: 'circle',
+      layer,
+      cx: ox,
+      cy: oy,
+      diameter: pilotDia,
+      role: 'counterbore_pilot',
+      sourceStepId: step.stepId,
+    });
+    lispCommand = `(command "_-LAYER" "_S" "${layer}" "") (command "_CIRCLE" "${ox},${oy}" ${cbDia / 2}) (command "_CIRCLE" "${ox},${oy}" ${pilotDia / 2})`;
+    summary = `生成沉头孔：沉头 Ø${cbDia}mm + 通孔 Ø${pilotDia}mm @ (${ox}, ${oy})`;
   }
 
   if (step.moduleId === 'CUT_KEYWAY_SLOT') {

@@ -91,8 +91,17 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
     switch (entity.kind) {
       case 'plate':
         return `矩形基板 ${entity.width}×${entity.height} mm · 倒圆 R${entity.cornerRadius} mm`;
-      case 'circle':
-        return `${entity.role === 'center_bore' ? '主轴定位孔' : '安装孔'} Ø${entity.diameter} mm @ (${entity.cx}, ${entity.cy})`;
+      case 'circle': {
+        const roleLabel =
+          entity.role === 'center_bore'
+            ? '主轴定位孔'
+            : entity.role === 'counterbore_face'
+              ? '沉头孔(沉头面)'
+              : entity.role === 'counterbore_pilot'
+                ? '沉头孔(通孔)'
+                : '安装孔';
+        return `${roleLabel} Ø${entity.diameter} mm @ (${entity.cx}, ${entity.cy})`;
+      }
       case 'slot':
         return `腰形槽 ${entity.length}×${entity.width} mm (${entity.orientation === 'horizontal' ? '水平' : '垂直'}) @ (${entity.cx}, ${entity.cy})`;
       case 'pocket':

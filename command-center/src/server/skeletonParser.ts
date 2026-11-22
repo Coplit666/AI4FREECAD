@@ -18,12 +18,14 @@
  *    槽：    "开 90x14mm 的水平腰形槽"（含 X/Y 偏移；多槽 matchAll，动词后允许
  *            "一个/一条/一道"量词）
  *    口袋腔： "挖 60x40mm 的矩形腔" / "铣 60x40 的减料腔"（M-H/H2，与槽同款偏移窗口）
+ *    沉头孔： "Ø12 沉头孔，通孔 Ø5" / "沉头孔 Ø12/Ø5" / "Ø12 沉头 M8 螺栓孔"（M-H/H3，
+ *            同心双圆复合，占用段参与主孔去重）
  *    中心线： "生成中心线"
  *    标注：  "水平外廓标注" / "垂直高度标注" / "标注水平外廓和垂直高度"（两者都提→两条）
  *
  *  编辑/删除类请求（"改成 240"/"删除中心孔"）不做骨架创建——fail-closed 回退 LLM。
  *
- *  产出模块顺序固定：基板→倒圆→主孔→PCD 圆周孔阵→矩形孔阵→槽→口袋腔→中心线→标注
+ *  产出模块顺序固定：基板→倒圆→主孔→沉头孔→PCD 圆周孔阵→矩形孔阵→槽→口袋腔→中心线→标注
  *  （与规则门禁同构）。纯函数，node:test 可单测。
  */
 
@@ -45,7 +47,8 @@ export type SkeletonMissReason =
   | 'edit-intent'
   | 'no-dimension-pair'
   | 'no-base-anchor'
-  | 'incomplete-pcd';
+  | 'incomplete-pcd'
+  | 'incomplete-counterbore';
 
 /** 编辑/删除类请求不做骨架创建（fail-closed 交给 LLM 兜底如实作答） */
 const EDIT_INTENT_RE =
@@ -201,6 +204,70 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     };
   }
 
+  // 沉头孔（M-H/H3）：同心双圆复合——沉头径/通孔径按句窗关联（允许跨逗号），三类语式：
+  //   "Ø12 沉头孔，通孔 Ø5" / "沉头孔 Ø12/Ø5" / "Ø12 沉头 M8 螺栓孔"
+  // 须先于主孔抽取：沉头占用段参与主孔去重（"中心钻 Ø20 沉头孔"只出沉头步、不再出主孔步）
+  const cbDiaPatterns = [
+    // 负向前瞻：紧跟"螺栓孔/螺钉孔"的数字是通孔径（"沉头 M8 螺栓孔"），不当沉头径
+    new RegExp(`沉头(?:孔)?\\s*的?\\s*(?:${DIA})?(${NUM})\\s*(?:mm|毫米)?(?!\\s*的?\\s*(?:螺栓孔|螺钉孔))`),
+    new RegExp(`(?:${DIA})?(${NUM})\\s*(?:mm|毫米)?\\s*的?\\s*沉头`),
+  ];
+  const cbPilotPatterns = [
+    new RegExp(`(?:通孔|贯穿孔|过孔)\\s*(?:${DIA})?(${NUM})\\s*(?:mm|毫米)?`),
+    new RegExp(`\\/\\s*(?:${DIA})?(${NUM})\\s*(?:mm|毫米)?`),
+    new RegExp(`(?:${DIA})?(${NUM})\\s*(?:mm|毫米)?\\s*的?\\s*(?:螺栓孔|螺钉孔)`),
+  ];
+  const counterbores: Array<{ cb: number; pilot: number; ox: number; oy: number }> = [];
+  const cbSpans: Array<[number, number]> = [];
+  const seenCbSentences = new Set<number>();
+  const cbAnchorRe = /沉头/g;
+  let ca: RegExpExecArray | null;
+  while ((ca = cbAnchorRe.exec(text)) !== null) {
+    // 句窗：沉头锚点所在完整句（到 。；？！ 为止）
+    let s = ca.index;
+    while (s > 0 && !'。；？！'.includes(text[s - 1])) s--;
+    let e = ca.index;
+    while (e < text.length && !'。；？！'.includes(text[e])) e++;
+    if (seenCbSentences.has(s)) continue; // 同句多锚点只取首个
+    seenCbSentences.add(s);
+    const window = text.slice(s, e);
+    let cb: number | null = null;
+    for (const p of cbDiaPatterns) {
+      const m = p.exec(window);
+      if (m) {
+        cb = Number(m[1]);
+        break;
+      }
+    }
+    if (cb === null) continue;
+    let pilot: number | null = null;
+    for (const p of cbPilotPatterns) {
+      const m = p.exec(window);
+      if (m) {
+        pilot = Number(m[1]);
+        break;
+      }
+    }
+    if (pilot === null || pilot >= cb) continue; // 槽位不齐/径序非法 → 不产出（句守卫统一兜底）
+    counterbores.push({
+      cb,
+      pilot,
+      ox: axisOffset(window, 'X'),
+      oy: axisOffset(window, 'Y'),
+    });
+    cbSpans.push([Math.max(s, ca.index - 12), Math.min(e, ca.index + 12)]);
+  }
+  // 有沉头意图却提取不出完整槽位 → fail-closed 回退 LLM（与 incomplete-pcd 同判据）
+  if (counterbores.length === 0 && /沉头/.test(text)) {
+    return {
+      plan: null,
+      miss: {
+        reason: 'incomplete-counterbore',
+        detail: '存在沉头孔意图但无法完整解析（沉头径 + 通孔径需齐备，如"Ø12 沉头孔，通孔 Ø5"）',
+      },
+    };
+  }
+
   // 倒圆（两种语序："倒圆/圆角 R n" 与 "R n 圆角/倒圆"）
   const filletM = new RegExp(
     `(?:(?:倒圆|圆角)\\s*R\\s*(${NUM})|R\\s*(${NUM})\\s*的?(?:倒圆|圆角))`
@@ -237,6 +304,7 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   const boreSpans: Array<[number, number]> = [];
   for (const bm of boreMatches) {
     if (boreSpans.some(([s, e]) => bm.start < e && s < bm.end)) continue; // 重叠段去重
+    if (cbSpans.some(([s, e]) => bm.start < e && s < bm.end)) continue; // 沉头孔复合占用段（M-H/H3）
     const span = text.slice(bm.start, bm.end);
     bores.push({ dia: bm.dia, ox: axisOffset(span, 'X'), oy: axisOffset(span, 'Y') });
     boreSpans.push([bm.start, bm.end]);
@@ -325,7 +393,7 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   }
   const base = pairs[baseIndex];
 
-  // ---- 组装（模块顺序固定：基板→倒圆→主孔→PCD→孔阵→槽→口袋腔→中心线→标注）----
+  // ---- 组装（模块顺序固定：基板→倒圆→主孔→沉头孔→PCD→孔阵→槽→口袋腔→中心线→标注）----
   const steps: SkeletonStep[] = [];
   const parts: string[] = [];
 
@@ -355,6 +423,16 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
       params: { diameter: dia, offsetX: ox, offsetY: oy, layer: 'CAD_HOLES' },
     });
     parts.push(`主孔 Ø${dia} @ (${ox}, ${oy})`);
+  }
+
+  for (const { cb, pilot, ox, oy } of counterbores) {
+    steps.push({
+      moduleId: 'CUT_COUNTERBORE',
+      rationale: `沉头孔：沉头 Ø${cb}mm + 通孔 Ø${pilot}mm @ (${ox}, ${oy})（确定性解析）`,
+      enabled: true,
+      params: { counterboreDiameter: cb, pilotDiameter: pilot, offsetX: ox, offsetY: oy, layer: 'CAD_HOLES' },
+    });
+    parts.push(`沉头孔 Ø${cb}/Ø${pilot}`);
   }
 
   for (const { dia, count, pcd, ox, oy } of pcdSpecs) {
@@ -390,7 +468,7 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
 
   // 矩形口袋腔（M-H/H2）：动词（可带量词）+ W×H + 腔类名词，matchAll 按文本序；
   // 偏移取法与槽同款：坐标前缀并入匹配段（含双坐标子句）+ 段重叠去重
-  const pocketCore = `(?:挖|切削|铣|开)\\s*(?:一个|一条|一道)?\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm|毫米)?\\s*的?\\s*(?:矩形|口袋|袋|减料)?腔`;
+  const pocketCore = `(?:挖|切削|铣|开)\\s*(?:一个|一条|一道)?\\s*(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:mm|毫米)?\\s*的?\\s*(?:(?:矩形|口袋|袋|减料)\\s*)*腔`;
   const pocketPatterns = [
     new RegExp(
       `(?:在|于)?\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM}(?:\\s*[，,]\\s*(?:X|Y)\\s*=?\\s*[+\\-±]?\\s*${NUM})?\\s*处[^。；，]*?${pocketCore}`,
