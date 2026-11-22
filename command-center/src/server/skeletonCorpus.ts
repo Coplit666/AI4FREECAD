@@ -254,4 +254,41 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     expect: [plate(180, 120), bore(22)],
     note: '主孔"中央"变体',
   },
+
+  // ===== B3 桶："四角"启发 2×2 孔阵 + 孔阵变体 =====
+  {
+    id: 'B3-01',
+    category: 'variant',
+    prompt: '设计一块 200x140mm 基板，四角各打一个 Ø8mm 安装孔，生成中心线。',
+    expect: [plate(200, 140), holeArray(8, 12, 2, 2), centerlines()],
+    note: '"四角"+Ød 孔 → 隐含 2×2 孔阵（显式 N×M 缺席），缺省边距 ceil(8/2+8)=12',
+  },
+  {
+    id: 'B3-02',
+    category: 'omission',
+    prompt: '200x140 基板，四角 Ø8 安装孔边距 20。',
+    expect: [plate(200, 140), holeArray(8, 20, 2, 2)],
+    note: '四角启发 + 无括号"边距 20"表述',
+  },
+  {
+    id: 'B3-03',
+    category: 'variant',
+    prompt: '设计一块 260x180mm 底板，2x3 布置 Ø6mm 安装孔（边距 15mm），生成中心线。',
+    expect: [plate(260, 180), holeArray(6, 15, 2, 3), centerlines()],
+    note: '显式 2x3 阵列优先（rows×cols），启发不叠加',
+  },
+  {
+    id: 'B3-04',
+    category: 'variant',
+    prompt: '设计一块 240x160mm 基板，四角各有一个 M6 螺纹孔，生成中心线。',
+    expect: [plate(240, 160), holeArray(6, 11, 2, 2), centerlines()],
+    note: 'M 螺纹公称直径当作安装孔径（M6 → Ø6），缺省边距 ceil(6/2+8)=11',
+  },
+  {
+    id: 'B3-05',
+    category: 'variant',
+    prompt: '设计一块 180x120mm 基板，四角倒圆 R8，生成中心线和垂直高度标注。',
+    expect: [plate(180, 120), fillet(8), centerlines(), dimV()],
+    note: '防误触发回归："四角"归倒圆所有（句内无孔名词），不得启发 2×2 孔阵',
+  },
 ];

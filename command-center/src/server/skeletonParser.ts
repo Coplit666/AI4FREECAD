@@ -45,7 +45,8 @@ export interface SkeletonParseResult {
 }
 
 const NUM = String.raw`\d+(?:\.\d+)?`;
-const DIA = String.raw`(?:Ø|φ|Φ|直径)\s*`;
+/** 直径引导符号：Ø/φ/Φ/"直径"汉字，以及 M 公称直径（螺纹孔 M6 → Ø6） */
+const DIA = String.raw`(?:Ø|φ|Φ|直径|M)\s*`;
 /** 数字与分隔符之间允许省略/携带的单位（"180mm x 120mm"、"180 毫米×120 毫米"） */
 const UNIT = String.raw`(?:\s*(?:mm|毫米))?`;
 
@@ -157,12 +158,16 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     boreSpans.push([bm.start, bm.end]);
   }
 
-  // 孔阵：N×M 邻接 Ød 安装孔；边距取"边距 m"
+  // 孔阵：显式 N×M 邻接 Ød 安装孔优先；否则"四角"+孔名词 → 隐含 2×2 启发
+  const HOLE_NOUN = String.raw`(?:安装孔|螺栓孔|固定孔|锁紧孔|螺纹孔|螺丝孔|孔)`;
   const arrayRe = new RegExp(
-    `(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:布置|排列|阵列|均布)?\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*(?:安装孔|螺栓孔|固定孔|锁紧孔|孔)`
+    `(${NUM})\\s*[x×X]\\s*(${NUM})\\s*(?:布置|排列|阵列|均布)?\\s*${DIA}?\\s*(${NUM})\\s*(?:mm)?\\s*的?\\s*${HOLE_NOUN}`
   );
-  const arrayM = arrayRe.exec(text);
+  const cornerHoleRe = new RegExp(
+    `(?:四角|四个角|四个角落)[^。；，]*?${DIA}?\\s*(${NUM})\\s*(?:mm|毫米)?\\s*的?\\s*${HOLE_NOUN}`
+  );
   let arraySpec: { rows: number; cols: number; dia: number; margin: number } | null = null;
+  const arrayM = arrayRe.exec(text);
   if (arrayM) {
     const rows = Number(arrayM[1]);
     const cols = Number(arrayM[2]);
@@ -171,6 +176,14 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     if (rows >= 1 && cols >= 1 && rows <= 8 && cols <= 8) {
       arraySpec = { rows, cols, dia, margin };
       claimInside(arrayM.index, arrayM.index + arrayM[0].length);
+    }
+  } else {
+    // "四角各打一个 Ø8mm 安装孔"：四角 → 2×2；显式阵列缺席时才启发（防叠加）
+    const cornerM = cornerHoleRe.exec(text);
+    if (cornerM) {
+      const dia = Number(cornerM[1]);
+      const margin = firstNum(text.slice(cornerM.index), /边距\s*(\d+(?:\.\d+)?)/) ?? Math.ceil(dia / 2 + 8);
+      arraySpec = { rows: 2, cols: 2, dia, margin };
     }
   }
 
