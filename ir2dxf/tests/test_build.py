@@ -97,3 +97,25 @@ def test_text_and_line_emission(servo_ir: dict) -> None:
     ln = lines[0]
     assert (round(ln.dxf.start.x, 3), round(ln.dxf.start.y, 3)) == (0, 0)
     assert (round(ln.dxf.end.x, 3), round(ln.dxf.end.y, 3)) == (4000, 0)
+
+
+def test_arrow_emits_closed_triangle_lwpolyline(servo_ir: dict) -> None:
+    """arrow 忠实转录：3 顶点闭合零凸度三角，尖端/底边与 arrow_points 同构（M-J/J1）。"""
+    ir = parse(servo_ir)
+    ir["entities"].append({
+        "id": "elev_1", "kind": "arrow", "layer": "CAD_DIM",
+        "x": 2000, "y": 4500, "size": 200, "direction": "down",
+    })
+    _, msp = build(ir)
+    tris = [e for e in msp if e.dxftype() == "LWPOLYLINE" and e.dxf.layer == "CAD_DIM"]
+    assert len(tris) == 1
+    tri = tris[0]
+    assert tri.closed is True
+    pts = tri.get_points(format="xyseb")
+    assert len(pts) == 3
+    assert all(b == 0 for _, _, _, _, b in pts)
+    xs = sorted(p[0] for p in pts)
+    ys = sorted(p[1] for p in pts)
+    # 倒三角：尖端 (2000, 4500) 在下，底边在 y=4700，底边长 200
+    assert ys[0] == 4500 and ys[-1] == 4700
+    assert xs[0] == 1900 and xs[-1] == 2100

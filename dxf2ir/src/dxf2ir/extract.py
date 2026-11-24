@@ -1,12 +1,13 @@
 """DXF → 受控 IR 提取（模板约束识别，fail-closed）。
 
-识别范围刻意收窄：只认 IR 八类受控实体的确定性形状。
+识别范围刻意收窄：只认 IR 九类受控实体的确定性形状。
 - CIRCLE → circle
 - 闭合 LWPOLYLINE：矩形（4 顶点无凸度）→ 按图层分流——外轮廓层（PLATE_LAYERS）上
   是 plate，其余层是减料口袋腔 pocket（M-H/H2 模板约定）；倒圆矩形（8 顶点 4 个
   tan22.5° 凸度）→ plate；胶囊槽（4 顶点 2 个 ±1 凸度）→ slot；轴对齐是硬前置；其余形状一律不认
 - LINE → 按图层分流：线型为 CENTER（线型随层的登记惯例）→ centerline；
-  管线层（PIPE_LAYERS，M-I/I1 模板约定）→ line 管线段；其余图层不认
+  管线层（PIPE_LAYERS：CAD_PIPE 工艺管线 / CAD_ELEV 标高线，M-I/M-J 模板约定）→ line；其余图层不认
+- 闭合 LWPOLYLINE 三角（3 顶点零凸度）→ arrow（尖端/底边/方向几何反推，M-J/J1）
 - TEXT → 单行水平文本 text（rotation≈0、内容非空）；旋转文本/空文本不认
 - DIMENSION 线性（dimtype&7==0，角度 0/90）→ dimension；其余类型/角度不认
 - 认不出的实体按 (类型×图层) 聚合进报告，附 handle——一条不丢，明说不猜（主仓 M6 口径）
@@ -29,10 +30,50 @@ INFRASTRUCTURE_LAYERS = {"0", "Defpoints"}
 # （CAD_TANK 为 M-I 环保工艺域的构筑物层，池体框语义与基板同为外轮廓）
 PLATE_LAYERS = {"CAD_OUTLINE", "CAD_TANK"}
 # 管线层清单（M-I/I1 模板约定）：这些层上的直线 = 工艺管线段 line（与 CENTER 线型→centerline 正交）
-PIPE_LAYERS = {"CAD_PIPE"}
+PIPE_LAYERS = {"CAD_PIPE", "CAD_ELEV"}
 
 BULGE_90 = math.tan(math.pi / 8)  # 90° 圆弧凸度（倒圆矩形的角弧）
 COORD_TOL = 1e-6
+
+
+def _arrow_direction_from_points(pts: list[tuple[float, float]]) -> tuple[float, float, float, str] | None:
+    """固定四向三角模板 → (尖端 x, 尖端 y, 底边长, direction)；异形三角返回 None。
+
+    与 ir2dxf.geometry.arrow_points 互逆：底边=高=size、轴对齐、等腰。任意三角按主轴
+    方向近似会被回写成另一种几何——那不是装载，是猜测（主仓 M6：认不出就明说）。
+    """
+    tip_idx = 0
+    best = -1.0
+    for i in range(3):
+        a = pts[(i + 1) % 3]
+        b = pts[(i + 2) % 3]
+        base = math.hypot(b[0] - a[0], b[1] - a[1])
+        if base <= COORD_TOL:
+            continue
+        area2 = abs((b[0] - a[0]) * (pts[i][1] - a[1]) - (b[1] - a[1]) * (pts[i][0] - a[0]))
+        height = area2 / base
+        if height > best:
+            best = height
+            tip_idx = i
+    if best <= COORD_TOL:
+        return None
+    tip = pts[tip_idx]
+    base_pts = [pts[(tip_idx + 1) % 3], pts[(tip_idx + 2) % 3]]
+    size = math.hypot(base_pts[1][0] - base_pts[0][0], base_pts[1][1] - base_pts[0][1])
+    if size <= COORD_TOL or abs(best - size) > COORD_TOL:
+        return None
+    mid_x = (base_pts[0][0] + base_pts[1][0]) / 2
+    mid_y = (base_pts[0][1] + base_pts[1][1]) / 2
+    dx, dy = tip[0] - mid_x, tip[1] - mid_y
+    if abs(dy) >= abs(dx):
+        if abs(base_pts[0][1] - base_pts[1][1]) > COORD_TOL or abs(tip[0] - mid_x) > COORD_TOL:
+            return None
+        direction = "down" if dy < 0 else "up"
+    else:
+        if abs(base_pts[0][0] - base_pts[1][0]) > COORD_TOL or abs(tip[1] - mid_y) > COORD_TOL:
+            return None
+        direction = "right" if dx > 0 else "left"
+    return tip[0], tip[1], size, direction
 
 
 class ExtractError(Exception):
@@ -100,13 +141,34 @@ def _poly_id(kind_hint: str, handle: str) -> str:
 
 
 def extract_lwpolyline(entity, handle: str) -> tuple[dict | None, str | None]:
-    """闭合 LWPOLYLINE → plate/slot，或 None+不识别原因。"""
+    """闭合 LWPOLYLINE → plate/pocket/slot/arrow，或 None+不识别原因。"""
     if not entity.closed:
         return None, "未闭合的多段线"
     pts_raw = entity.get_points(format="xyseb")
     pts = [(round(p[0], 6), round(p[1], 6)) for p in pts_raw]
     bulges = [p[4] for p in pts_raw]
     n = len(pts)
+
+    # 实心三角箭头（M-J/J1）：3 顶点闭合零凸度 → arrow（先于轴对齐检查：三角必含斜边）；
+    # 方向/尖端/底边由几何反推（与 ir2dxf arrow_points 互逆）
+    if n == 3 and all(abs(b) < COORD_TOL for b in bulges):
+        arrow = _arrow_direction_from_points([(p[0], p[1]) for p in pts])
+        if arrow is None:
+            return None, "三角不认：非四向固定模板（须轴对齐+等腰+高=底边），不猜主轴方向"
+        tip_x, tip_y, size, direction = arrow
+        return (
+            {
+                "id": _poly_id("arrow", handle),
+                "kind": "arrow",
+                "layer": entity.dxf.layer,
+                "x": round(tip_x, 6),
+                "y": round(tip_y, 6),
+                "size": round(size, 6),
+                "direction": direction,
+                "sourceStepId": SOURCE,
+            },
+            None,
+        )
 
     if not _axis_aligned(pts, bulges):
         return None, "非轴对齐多段线"

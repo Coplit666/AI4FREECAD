@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ezdxf
 
-from .geometry import capsule_points, rounded_rect_points
+from .geometry import arrow_points, capsule_points, rounded_rect_points
 from .ir import IrError, _hex_color
 
 DXF_VERSION = "R2013"
@@ -53,6 +53,10 @@ def build(ir: dict):
                 entity["content"],
                 dxfattribs={**dxfattribs, "height": entity["height"], "insert": (entity["x"], entity["y"])},
             )
+        elif kind == "arrow":
+            # 实心三角：3 顶点闭合 LWPOLYLINE（流向箭头/标高符号 ▽ 共用原语）
+            pts = arrow_points(entity["x"], entity["y"], entity["size"], entity["direction"])
+            msp.add_lwpolyline(pts, format="xyb", close=True, dxfattribs=dxfattribs)
         elif kind == "dimension":
             horizontal = entity["axis"] == "horizontal"
             if horizontal:
@@ -72,7 +76,7 @@ def build(ir: dict):
             )
             dim.render()
         else:  # ir.parse 已挡，这里守一道
-            raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控八类之内")
+            raise IrError(f"实体 {entity.get('id', '?')} kind {kind!r} 不在受控九类之内")
 
     return doc, msp
 

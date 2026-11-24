@@ -184,13 +184,13 @@ function buildSystemInstruction(
 1. 禁止自由发挥坐标绘图，只能选择工具箱中列出的 moduleId 并填充结构化参数。
 2. 真正执行前将经过确定性规则引擎校验（最小壁厚、倒圆极限、图层规范等）。
 3. 如果当前图纸尚未有基板（hasPlate=${Boolean(docSummary.hasPlate)}），且用户需求涉及特征（孔、槽、倒圆、中心线、标注），必须先安排 DRAW_BASE_PLATE。
-4. 图层名称必须以 CAD_ 或 ISO_ 开头（例如 CAD_OUTLINE, CAD_HOLES, CAD_SLOTS, CAD_CENTER, CAD_DIM）。
+4. 图层名称必须以 CAD_ 或 ISO_ 开头（例如 CAD_OUTLINE, CAD_HOLES, CAD_SLOTS, CAD_CENTER, CAD_DIM, CAD_ELEV）。
 5. 使用简洁专业的中文工程语言编写 intentSummary 与每一步的 rationale。
 6. 多个孔用一次 ARRAY_MOUNTING_HOLES（rows×cols+edgeMargin）表达，不要逐个画圆；
    倒圆用 ADD_CORNER_FILLET；中心线用 ADD_CENTERLINES；外廓尺寸用 ADD_LINEAR_DIMENSION。
 7. 严格模仿下方示例的模块顺序与参数风格。
 8. **不要输出 CREATE_LAYER 步骤、不要发明新图层名**——标准图层（CAD_OUTLINE/CAD_HOLES/
-   CAD_SLOTS/CAD_CENTER/CAD_DIM）在执行时自动创建，参数里的 layer 字段只能取这五个值。
+   CAD_SLOTS/CAD_CENTER/CAD_DIM/CAD_ELEV）在执行时自动创建，参数里的 layer 字段只能取这六个值。
 
 可用 CAD 模块列表：
 ${catalogPrompt}

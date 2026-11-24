@@ -22,7 +22,7 @@ def test_bad_schema_prefix_rejected() -> None:
 def test_unknown_entity_kind_rejected(servo_ir: dict) -> None:
     bad = copy.deepcopy(servo_ir)
     bad["entities"].append({"id": "x", "kind": "freehand_spline", "layer": "CAD_OUTLINE"})
-    with pytest.raises(IrError, match="受控八类"):
+    with pytest.raises(IrError, match="受控九类"):
         parse(bad)
 
 
@@ -83,6 +83,39 @@ def test_text_zero_height_rejected(servo_ir: dict) -> None:
         "x": 0, "y": 120, "height": 0, "content": "标注",
     })
     with pytest.raises(IrError, match="字高"):
+        parse(bad)
+
+
+def test_arrow_entity_accepted(servo_ir: dict) -> None:
+    ir = copy.deepcopy(servo_ir)
+    ir["layers"].append({"name": "CAD_PIPE", "color": "#22D3EE", "lineType": "CONTINUOUS", "visible": True})
+    ir["entities"].append({
+        "id": "arrow_1", "kind": "arrow", "layer": "CAD_PIPE",
+        "x": 1000, "y": 0, "size": 200, "direction": "right",
+    })
+    parsed = parse(ir)
+    assert parsed["census"]["arrow"] == 1
+
+
+def test_arrow_bad_direction_rejected(servo_ir: dict) -> None:
+    bad = copy.deepcopy(servo_ir)
+    bad["layers"].append({"name": "CAD_PIPE", "color": "#22D3EE", "lineType": "CONTINUOUS", "visible": True})
+    bad["entities"].append({
+        "id": "arrow_bad", "kind": "arrow", "layer": "CAD_PIPE",
+        "x": 0, "y": 0, "size": 200, "direction": "northeast",
+    })
+    with pytest.raises(IrError, match="direction"):
+        parse(bad)
+
+
+def test_arrow_zero_size_rejected(servo_ir: dict) -> None:
+    bad = copy.deepcopy(servo_ir)
+    bad["layers"].append({"name": "CAD_PIPE", "color": "#22D3EE", "lineType": "CONTINUOUS", "visible": True})
+    bad["entities"].append({
+        "id": "arrow_zero", "kind": "arrow", "layer": "CAD_PIPE",
+        "x": 0, "y": 0, "size": 0, "direction": "down",
+    })
+    with pytest.raises(IrError, match="size 必须为正"):
         parse(bad)
 
 

@@ -14,7 +14,8 @@ import {
   type YamlRule,
 } from './ruleLoader';
 import { INITIAL_CAD_MODULES, INITIAL_DETERMINISTIC_RULES } from '../core/cadCatalog';
-import { createInitialDocumentState, validateStepAgainstContext } from '../core/deterministicEngine';
+import { createInitialDocumentState, validatePlanDeterministically, validateStepAgainstContext } from '../core/deterministicEngine';
+import { processSequenceFullyRegistered, processSequenceLegal, waterQualityVocabularyOk } from '../core/domainRules';
 
 const RULES_DIR = path.resolve(import.meta.dirname, '..', '..', 'rules');
 
@@ -74,8 +75,8 @@ test('rule_files / load_rules_dir: 目录口径与树指纹', () => {
 
   const loaded = load_rules_dir(RULES_DIR);
   assert.equal(loaded.files.length, 1);
-  assert.equal(loaded.yamlRules.length, 5);
-  assert.equal(loaded.rules.length, 5);
+  assert.equal(loaded.yamlRules.length, 9);
+  assert.equal(loaded.rules.length, 9);
   assert.match(loaded.treeDigest, /^[0-9a-f]{16}$/);
   assert.match(loaded.contentDigest, /^[0-9a-f]{64}$/);
 
@@ -103,7 +104,7 @@ test('兑现判据：文件头部声明数 = 实际条数', () => {
   const text = fs.readFileSync(path.join(RULES_DIR, 'wastewater-process.yaml'), 'utf8');
   const declared = declared_compiled(text);
   assert.ok(declared !== null, '头部缺 条文 N → 编译 M 兑现声明');
-  assert.equal(declared, 5);
+  assert.equal(declared, 9);
 });
 
 test('severity 映射：ERROR→block，WARNING→warn（明示降级）', () => {
@@ -214,6 +215,77 @@ test('口径互证：图层前缀（ENV.LAYER.001）派生属性同裁决', () =
 
   for (const layer of ['CAD_TANK', 'ISO_HOLES', 'TEMP_BAD', '']) {
     assert.equal(engineVerdict(layer), yamlVerdict(layer), `图层 ${layer} 双评估器裁决不一致`);
+  }
+});
+
+test('口径互证：标高数值域（ENV.ELEV.001）双评估器同裁决', () => {
+  const loaded = load_rules_dir(RULES_DIR);
+  const { y, rule } = yamlChecks(loaded, 'RULE_ELEVATION_RANGE');
+
+  const engineVerdict = (value: number) => {
+    const step = {
+      stepId: 's', moduleId: 'ADD_ELEVATION_MARK' as const, rationale: '', enabled: true,
+      params: { value, x: 2000, layer: 'CAD_ELEV' }, status: 'pending' as const,
+    };
+    const res = validateStepAgainstContext(step, null, [rule]);
+    return res.results.some((c) => c.ruleId === 'RULE_ELEVATION_RANGE' && c.severity === 'block');
+  };
+  const yamlVerdict = (value: number) => {
+    const elevOk = value >= -20 && value <= (rule.thresholdValue ?? 100) ? 1 : 0;
+    return y.checks.some((c) => !evaluate_expr(c, { module: 'ADD_ELEVATION_MARK', elevOk }));
+  };
+
+  for (const value of [-20.01, -20, -0.8, 4.5, 100, 100.01, 150]) {
+    assert.equal(engineVerdict(value), yamlVerdict(value), `EL${value} 双评估器裁决不一致`);
+  }
+});
+
+test('口径互证：水质词表（ENV.WQ.001）双评估器同裁决', () => {
+  const loaded = load_rules_dir(RULES_DIR);
+  const { y, rule } = yamlChecks(loaded, 'RULE_WATER_QUALITY_VOCAB');
+  const engineVerdict = (content: string) => {
+    const step = {
+      stepId: 's', moduleId: 'ADD_TEXT_NOTE' as const, rationale: '', enabled: true,
+      params: { content, x: 0, y: 6000, height: 300, layer: 'CAD_TEXT' }, status: 'pending' as const,
+    };
+    const res = validateStepAgainstContext(step, null, [rule]);
+    return res.results.some((c) => c.ruleId === 'RULE_WATER_QUALITY_VOCAB' && c.severity === 'block');
+  };
+  const yamlVerdict = (content: string) => {
+    const wqVocabOk = waterQualityVocabularyOk(content) ? 1 : 0;
+    return y.checks.some((c) => !evaluate_expr(c, { module: 'ADD_TEXT_NOTE', wqVocabOk }));
+  };
+  for (const content of ['进水 COD 800 → 出水 COD ≤ 80', '进水 TOC 500 → 出水 TOC 100', 'AI4CAD 控制台']) {
+    assert.equal(engineVerdict(content), yamlVerdict(content), `水质文本「${content}」双评估器裁决不一致`);
+  }
+});
+
+test('口径互证：序列合法性（ENV.SEQ.001/002）双评估器同裁决', () => {
+  const loaded = load_rules_dir(RULES_DIR);
+  const block = yamlChecks(loaded, 'RULE_PROCESS_SEQUENCE');
+  const review = yamlChecks(loaded, 'RULE_PROCESS_SEQUENCE_REVIEW');
+  const engineVerdict = (labels: string[]) => {
+    const steps = labels.map((label, i) => ({
+      stepId: `s${i}`, moduleId: 'DRAW_PROCESS_TANK' as const, rationale: '', enabled: true,
+      params: { width: 6000, height: 4000, label, labelHeight: 300, offsetX: i * 9000, offsetY: 0, layer: 'CAD_TANK' },
+      status: 'pending' as const,
+    }));
+    const res = validatePlanDeterministically(steps, [block.rule, review.rule], createInitialDocumentState());
+    return {
+      block: res.checksByStep && Object.values(res.checksByStep).flat().some((c) => c.ruleId === 'RULE_PROCESS_SEQUENCE' && c.severity === 'block'),
+      warn: res.totalWarnings > 0,
+    };
+  };
+  for (const labels of [
+    ['调节池', '中和反应池', '混凝沉淀池', '二沉池'],
+    ['调节池', '二沉池', '水解酸化池'],
+    ['调节池', '臭氧氧化池', '二沉池'],
+  ]) {
+    const yamlBlock = block.y.checks.some((c) => !evaluate_expr(c, { seqLegal: processSequenceLegal(labels) ? 1 : 0 }));
+    const yamlWarn = review.y.checks.some((c) => !evaluate_expr(c, { seqRegistered: processSequenceFullyRegistered(labels) ? 1 : 0 }));
+    const engine = engineVerdict(labels);
+    assert.equal(engine.block, yamlBlock, `${labels.join('→')} 阻断裁决不一致`);
+    assert.equal(engine.warn, yamlWarn, `${labels.join('→')} 提示裁决不一致`);
   }
 });
 

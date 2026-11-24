@@ -42,6 +42,8 @@ export function entitySignature(e: CadEntity): string {
       }
       case 'text':
         return { x: e.x, y: e.y, h: e.height, c: e.content };
+      case 'arrow':
+        return { x: e.x, y: e.y, s: e.size, d: e.direction };
       case 'dimension':
         return { axis: e.axis, x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, offset: e.offset };
     }
@@ -65,6 +67,8 @@ export function entitySummary(e: CadEntity): string {
       return `管线段 (${e.x1}, ${e.y1}) → (${e.x2}, ${e.y2})`;
     case 'text':
       return `文本 "${e.content}" @ (${e.x}, ${e.y})`;
+    case 'arrow':
+      return `三角箭头 ${e.size} @ (${e.x}, ${e.y}) 朝${e.direction}`;
     case 'dimension':
       return `外廓标注 ${e.label}（${e.axis === 'horizontal' ? '水平' : '垂直'}）`;
   }

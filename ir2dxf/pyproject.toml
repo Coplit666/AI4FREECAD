@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ir2dxf"
-version = "0.3.0"
+version = "0.4.0"
 description = "Command Center 受控 IR → DXF 忠实转录与逐实体回读对账（ai4cad M-C 载体）"
 requires-python = ">=3.10"
 dependencies = ["ezdxf>=1.4"]

@@ -34,15 +34,16 @@ const tank = (
   width = 6000,
   height = 4000,
   labelHeight = 300,
-  layer = 'CAD_TANK'
+  layer = 'CAD_TANK',
+  snap?: number
 ): SkeletonStepSpec => ({
   moduleId: 'DRAW_PROCESS_TANK',
-  params: { width, height, label, labelHeight, offsetX, offsetY, layer },
+  params: { width, height, label, labelHeight, offsetX, offsetY, layer, ...(snap === undefined ? {} : { snap }) },
 });
 
-const pline = (x1: number, y1: number, x2: number, y2: number, layer = 'CAD_PIPE'): SkeletonStepSpec => ({
+const pline = (x1: number, y1: number, x2: number, y2: number, layer = 'CAD_PIPE', snap?: number): SkeletonStepSpec => ({
   moduleId: 'DRAW_PROCESS_LINE',
-  params: { x1, y1, x2, y2, layer },
+  params: { x1, y1, x2, y2, layer, ...(snap === undefined ? {} : { snap }) },
 });
 
 const tnote = (content: string, x = 0, y = 0, height = 300, layer = 'CAD_TEXT'): SkeletonStepSpec => ({
@@ -233,6 +234,45 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     expect: null,
     note: '有箭头但无构筑物名 → no-anchor（fail-closed）',
   },
+
+  // ===== J3 桶：高程图（M-J，标高符号 ▽/EL 序列/米级映射）=====
+  {
+    id: 'J3-01',
+    category: 'combo',
+    prompt: '高程图：调节池 EL+4.50 → 中和反应池 EL+4.35 → 二沉池 EL+3.80。',
+    expect: [
+      tank('①调节池', 0, 4500, 6000, 4000, 300, 'CAD_TANK', 0),
+      { moduleId: 'ADD_ELEVATION_MARK', params: { value: 4.5, x: 0, layer: 'CAD_ELEV' } },
+      pline(3000, 4500, 6000, 4350, 'CAD_PIPE', 0),
+      tank('②中和反应池', 9000, 4350, 6000, 4000, 300, 'CAD_TANK', 0),
+      { moduleId: 'ADD_ELEVATION_MARK', params: { value: 4.35, x: 9000, layer: 'CAD_ELEV' } },
+      pline(12000, 4350, 15000, 3800, 'CAD_PIPE', 0),
+      tank('③二沉池', 18000, 3800, 6000, 4000, 300, 'CAD_TANK', 0),
+      { moduleId: 'ADD_ELEVATION_MARK', params: { value: 3.8, x: 18000, layer: 'CAD_ELEV' } },
+    ],
+    note: '招牌句式：高程序列直出（池框 y=EL×1000 + ▽ 标高符链 + 跌落连接线；装配序=线→池→标高交替）',
+  },
+  {
+    id: 'J3-02',
+    category: 'variant',
+    prompt: '标高 EL+4.50 在 x=2000。',
+    expect: [{ moduleId: 'ADD_ELEVATION_MARK', params: { value: 4.5, x: 2000, layer: 'CAD_ELEV' } }],
+    note: '单标高符号（▽ + 标高线 + EL±x.xxx 文本三实体复合）',
+  },
+  {
+    id: 'J3-03',
+    category: 'omission',
+    prompt: '标高 EL-0.80。',
+    expect: [{ moduleId: 'ADD_ELEVATION_MARK', params: { value: -0.8, x: 2000, layer: 'CAD_ELEV' } }],
+    note: '负标高（深井泵房/地下管线）+ 位置缺省 x=2000',
+  },
+  {
+    id: 'J3-04',
+    category: 'variant',
+    prompt: '标高 EL+150。',
+    expect: [{ moduleId: 'ADD_ELEVATION_MARK', params: { value: 150, x: 2000, layer: 'CAD_ELEV' } }],
+    note: '超界标高仍由解析器直出——[-20, 100]m 域拦截是门禁职责（解析/门禁分工判据）',
+  },
 ];
 
 // ---- G4 前端引导卡素材：骨架 miss 时的一键填入模板句式与原因人话 ----
@@ -254,6 +294,10 @@ export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }
   {
     label: '水质指标注释',
     prompt: "标注 '进水 COD 800 → 出水 COD ≤ 80' 在 (0, 6000)。",
+  },
+  {
+    label: '高程图纵断面',
+    prompt: '高程图：调节池 EL+4.50 → 中和反应池 EL+4.35 → 二沉池 EL+3.80。',
   },
 ];
 

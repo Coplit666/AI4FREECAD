@@ -9,7 +9,7 @@ import {
   generateAutoLispScript,
   validatePlanDeterministically,
 } from './deterministicEngine';
-import { PlanStep } from './cadTypes';
+import { PlanStep, CadLineEntity, CadTextEntity } from './cadTypes';
 
 test('validates and executes chemical wastewater PFD preset deterministically', () => {
   const preset = CAD_PRESETS[0];
@@ -185,4 +185,142 @@ test('single-step execution skips disabled modules and respects layer convention
   assert.equal(res.executed, false);
   assert.equal(res.nextDoc.entities.length, 0);
   assert.ok(res.checks.some((c) => c.ruleId === 'RULE_LAYER_CONVENTION'));
+});
+
+test('hydraulic profile preset executes 23 controlled entities with exact elevations', () => {
+  const preset = CAD_PRESETS.find((p) => p.id === 'chemical-wastewater-hydraulic-profile');
+  assert.ok(preset);
+  const steps: PlanStep[] = preset.steps.map((s, idx) => ({
+    ...s,
+    stepId: `step_${idx + 1}`,
+    status: 'pending',
+  }));
+  const doc = createInitialDocumentState();
+  const validation = validatePlanDeterministically(steps, INITIAL_DETERMINISTIC_RULES, doc);
+  assert.equal(validation.totalBlocks, 0);
+
+  const exec = executeFullPlan(doc, steps, INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  assert.equal(exec.executedStepIds.length, 11);
+  const entities = exec.nextDoc.entities;
+  assert.equal(entities.length, 23);
+  assert.equal(entities.filter((e) => e.kind === 'plate').length, 4);
+  assert.equal(entities.filter((e) => e.kind === 'arrow').length, 4);
+  assert.equal(entities.filter((e) => e.kind === 'line').length, 7);
+  assert.equal(entities.filter((e) => e.kind === 'text').length, 8);
+
+  const arrows = entities.filter((e) => e.kind === 'arrow');
+  assert.deepEqual(
+    arrows.map((a) => [a.x, a.y, a.size, a.direction]),
+    [[0, 4500, 200, 'down'], [9000, 4350, 200, 'down'],
+     [18000, 4100, 200, 'down'], [27000, 3600, 200, 'down']],
+  );
+  assert.ok(arrows.every((a) => a.layer === 'CAD_ELEV'));
+  const plates = entities.filter((e) => e.kind === 'plate');
+  assert.deepEqual(plates.map((p) => [p.x, p.y]), [[-3000, 2500], [6000, 2350], [15000, 2100], [24000, 1600]]);
+  const pipes = entities.filter((e) => e.kind === 'line' && e.id.startsWith('pipe_')) as CadLineEntity[];
+  assert.deepEqual(
+    pipes.map((l) => [l.x1, l.y1, l.x2, l.y2]),
+    [[3000, 4500, 6000, 4350], [12000, 4350, 15000, 4100], [24000, 4100, 27000, 3600]],
+  );
+  const elevTexts = entities.filter((e) => e.kind === 'text' && e.id.startsWith('elevtext_')) as CadTextEntity[];
+  assert.deepEqual(elevTexts.map((t) => t.content), ['EL+4.500', 'EL+4.350', 'EL+4.100', 'EL+3.600']);
+  assert.ok(elevTexts.every((t) => t.layer === 'CAD_ELEV'));
+});
+
+test('elevation domain gate accepts boundaries and blocks out-of-range values', () => {
+  for (const [value, blocked] of [
+    [-20.01, true], [-20, false], [-0.8, false], [4.5, false],
+    [100, false], [100.01, true], [150, true], [Number.NaN, true],
+  ] as Array<[number, boolean]>) {
+    const step = createPlanStepFromModule('ADD_ELEVATION_MARK', 's1', 'elev', {
+      value, x: 2000, layer: 'CAD_ELEV',
+    });
+    const validation = validatePlanDeterministically([step], INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+    assert.equal(validation.totalBlocks, blocked ? 1 : 0, `EL${value} 门禁裁决不符`);
+    if (blocked) {
+      assert.ok(validation.checksByStep['s1'].some((c) => c.ruleId === 'RULE_ELEVATION_RANGE' && c.severity === 'block'));
+    }
+  }
+});
+
+test('elevation AutoLISP includes triangle and switches to CAD_ELEV', () => {
+  const step = createPlanStepFromModule('ADD_ELEVATION_MARK', 's1', 'elev', {
+    value: 4.5, x: 2000, layer: 'CAD_ELEV',
+  });
+  const res = executePlanStep(createInitialDocumentState(), step, INITIAL_DETERMINISTIC_RULES);
+  assert.equal(res.executed, true);
+  const script = generateAutoLispScript(res.nextDoc);
+  assert.match(script, /"_S" "CAD_ELEV"/);
+  assert.match(script, /_PLINE/);
+  assert.match(script, /"2000,4500"/);
+  assert.match(script, /"1900,4700"/);
+  assert.match(script, /"2100,4700"/);
+  assert.match(script, /EL\+4\.500/);
+});
+
+test('water quality vocabulary blocks unknown indicators before drawing', () => {
+  const step = createPlanStepFromModule('ADD_TEXT_NOTE', 's1', 'water quality', {
+    content: '进水 TOC 500 → 出水 TOC 100', x: 0, y: 6000, height: 300, layer: 'CAD_TEXT',
+  });
+  const validation = validatePlanDeterministically([step], INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+  assert.equal(validation.totalBlocks, 1);
+  assert.ok(validation.checksByStep['s1'].some((c) => c.ruleId === 'RULE_WATER_QUALITY_VOCAB' && c.severity === 'block'));
+  const exec = executeFullPlan(createInitialDocumentState(), [step], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, 's1');
+  assert.equal(exec.nextDoc.entities.length, 0);
+});
+
+test('registered water quality indicators execute normally', () => {
+  const step = createPlanStepFromModule('ADD_TEXT_NOTE', 's1', 'water quality', {
+    content: '进水 COD 800 → 出水 COD ≤ 80', x: 0, y: 6000, height: 300, layer: 'CAD_TEXT',
+  });
+  const exec = executeFullPlan(createInitialDocumentState(), [step], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  assert.equal(exec.nextDoc.entities.length, 1);
+});
+
+test('late water-quality block leaves zero partial drawing', () => {
+  const tank = createPlanStepFromModule('DRAW_PROCESS_TANK', 's1', 'tank', {
+    width: 6000, height: 4000, label: '调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK',
+  });
+  const note = createPlanStepFromModule('ADD_TEXT_NOTE', 's2', 'water quality', {
+    content: '进水 TOC 500 → 出水 TOC 100', x: 0, y: 6000, height: 300, layer: 'CAD_TEXT',
+  });
+  const exec = executeFullPlan(createInitialDocumentState(), [tank, note], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, 's2');
+  assert.equal(exec.executedStepIds.length, 0);
+  assert.equal(exec.nextDoc.entities.length, 0);
+});
+
+test('illegal process sequence is rejected in plan preflight with zero partial drawing', () => {
+  const labels = ['①调节池', '②二沉池', '③水解酸化池'];
+  const steps: PlanStep[] = labels.map((label, i) => ({
+    ...createPlanStepFromModule('DRAW_PROCESS_TANK', `s${i + 1}`, label, {
+      width: 6000, height: 4000, label, labelHeight: 300,
+      offsetX: i * 9000, offsetY: 0, layer: 'CAD_TANK',
+    }),
+  }));
+  const validation = validatePlanDeterministically(steps, INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+  assert.equal(validation.totalBlocks, 1);
+  assert.equal(validation.stepStatuses['s3'], 'blocked');
+  const exec = executeFullPlan(createInitialDocumentState(), steps, INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, 's3');
+  assert.equal(exec.executedStepIds.length, 0);
+  assert.equal(exec.nextDoc.entities.length, 0);
+});
+
+test('unregistered process node warns but does not invent a block', () => {
+  const steps: PlanStep[] = ['①调节池', '②臭氧氧化池', '③二沉池'].map((label, i) => ({
+    ...createPlanStepFromModule('DRAW_PROCESS_TANK', `s${i + 1}`, label, {
+      width: 6000, height: 4000, label, labelHeight: 300,
+      offsetX: i * 9000, offsetY: 0, layer: 'CAD_TANK',
+    }),
+  }));
+  const validation = validatePlanDeterministically(steps, INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+  assert.equal(validation.totalBlocks, 0);
+  assert.ok(validation.totalWarnings >= 1);
+  const exec = executeFullPlan(createInitialDocumentState(), steps, INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  assert.equal(exec.nextDoc.entities.length, 6);
 });

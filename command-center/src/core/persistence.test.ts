@@ -64,6 +64,13 @@ test('版本不符 → null（旧结构自然作废）', () => {
   assert.equal(loadSession(), null);
 });
 
+test('M-J 前 v3 会话必须作废，不能恢复旧规则快照', () => {
+  const map = memoryStore();
+  map.set(SESSION_KEY, JSON.stringify({ ...SAMPLE, version: 3, savedAt: '2026-11-22' }));
+  setStoreForTests(makeStore(map));
+  assert.equal(loadSession(), null);
+});
+
 test('clearSession → null', () => {
   setStoreForTests(makeStore(memoryStore()));
   saveSession(SAMPLE);

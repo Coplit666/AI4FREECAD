@@ -117,6 +117,34 @@ def test_plain_line_on_non_pipe_layer_not_recognized(servo_ir: dict) -> None:
     assert un[("LINE", "CAD_OTHER")]["count"] == 1
 
 
+def test_arrow_triangle_recognition_all_directions(tmp_path) -> None:
+    """M-J/J1：3 顶点闭合零凸度三角 → arrow，方向/尖端/底边几何反推（四向）。"""
+    import math
+
+    from ir2dxf.geometry import arrow_points
+
+    doc = ezdxf.new("R2013", setup=True)
+    doc.layers.add("CAD_PIPE", color=7)
+    msp = doc.modelspace()
+    for i, direction in enumerate(["up", "down", "left", "right"]):
+        pts = arrow_points(1000 * i, 0, 200, direction)
+        msp.add_lwpolyline(pts, format="xyb", close=True, dxfattribs={"layer": "CAD_PIPE"})
+
+    ir, report = extract(doc)
+    assert report["unrecognized"] == []
+    arrows = [e for e in ir["entities"] if e["kind"] == "arrow"]
+    assert len(arrows) == 4
+    for i, direction in enumerate(["up", "down", "left", "right"]):
+        a = next(a for a in arrows if abs(a["x"] - 1000 * i) < 1e-9)
+        assert a["direction"] == direction
+        assert round(a["size"], 6) == 200
+        # 尖端回读与发射一致
+        src = arrow_points(1000 * i, 0, 200, direction)
+        tip = [p[:2] for p in src if (p[0], p[1]) == (a["x"], a["y"])]
+        assert len(tip) == 1
+        _ = math  # 保留导入语义
+
+
 def test_rect_layer_split_plate_vs_pocket(tmp_path) -> None:
     """M-H/H2 模板约定：锐角矩形按图层分流——CAD_OUTLINE 上是 plate，其余层是 pocket。"""
     doc = ezdxf.new("R2013", setup=True)
@@ -147,23 +175,69 @@ def test_rect_layer_split_plate_vs_pocket(tmp_path) -> None:
     assert (custom["width"], custom["height"]) == (20, 15)
 
 
+def test_elevation_line_layer_is_controlled_but_dim_layer_is_not() -> None:
+    """CAD_ELEV 的标高线受控；CAD_DIM 的任意直线仍不猜（图层即语义，不放宽识别面）。"""
+    doc = ezdxf.new("R2013", setup=True)
+    doc.layers.add("CAD_ELEV", color=7)
+    doc.layers.add("CAD_DIM", color=7)
+    msp = doc.modelspace()
+    msp.add_line((-200, 4500), (900, 4500), dxfattribs={"layer": "CAD_ELEV"})
+    msp.add_line((0, 0), (1100, 0), dxfattribs={"layer": "CAD_DIM"})
+
+    ir, report = extract(doc)
+    lines = [e for e in ir["entities"] if e["kind"] == "line"]
+    assert len(lines) == 1 and lines[0]["layer"] == "CAD_ELEV"
+    un = {(u["type"], u["layer"]): u for u in report["unrecognized"]}
+    assert un[("LINE", "CAD_DIM")]["count"] == 1
+
+
+def test_non_template_triangles_not_silently_approximated() -> None:
+    """四向 arrow 是固定模板（轴对齐+等腰+高=底边）；异形三角必须入不识别账，不许猜主轴。"""
+    doc = ezdxf.new("R2013", setup=True)
+    doc.layers.add("CAD_PIPE", color=7)
+    msp = doc.modelspace()
+    # 旋转/不等边三角：旧实现会按主轴方向近似成 arrow
+    msp.add_lwpolyline([(0, 0), (20, 5), (15, 25)], close=True, dxfattribs={"layer": "CAD_PIPE"})
+    # 轴对齐但高≠底边：arrow_points 固定高=size，回写必然漂移
+    msp.add_lwpolyline([(100, 0), (50, 200), (150, 200)], close=True, dxfattribs={"layer": "CAD_PIPE"})
+
+    ir, report = extract(doc)
+    assert not [e for e in ir["entities"] if e["kind"] == "arrow"]
+    un = {(u["type"], u["layer"]): u for u in report["unrecognized"]}
+    assert un[("LWPOLYLINE", "CAD_PIPE")]["count"] == 2
+    assert "三角" in un[("LWPOLYLINE", "CAD_PIPE")]["reason"]
+    assert "不认" in un[("LWPOLYLINE", "CAD_PIPE")]["reason"]
+
+
+def test_arrow_inverse_helpers_agree_on_template_boundary() -> None:
+    """同一判定两处实现互喂：四向真模板两边都收；异形三角 dxf2ir 返回 None、ir2dxf 抛错。"""
+    from ir2dxf.geometry import arrow_direction_from_points as their_inverse, arrow_points
+    from ir2dxf.ir import IrError
+    from dxf2ir.extract import _arrow_direction_from_points as our_inverse
+
+    for direction in ("up", "down", "left", "right"):
+        pts = [p[:2] for p in arrow_points(100, 200, 200, direction)]
+        assert our_inverse(pts) == their_inverse(pts)
+    for bad in ([(0, 0), (20, 5), (15, 25)], [(100, 0), (50, 200), (150, 200)]):
+        assert our_inverse(bad) is None
+        with pytest.raises(IrError, match="不认"):
+            their_inverse(bad)
+
+
 def test_unrecognized_entities_are_listed_not_dropped(servo_ir: dict) -> None:
     def extra(msp, doc) -> None:
         msp.add_arc((0, 0), 20, 0, 90, dxfattribs={"layer": "CAD_HOLES"})       # 圆弧不认
-        msp.add_text("注释", dxfattribs={"layer": "CAD_DIM"})                     # 水平单行文本：M-I/I1 起受控
         msp.add_line((0, 0), (10, 10), dxfattribs={"layer": "CAD_HOLES"})        # 非 CENTER/管线层直线不猜
-        msp.add_lwpolyline([(0, 0), (30, 10), (10, 30)], close=True, dxfattribs={"layer": "CAD_OUTLINE"})  # 非轴对齐
+        msp.add_lwpolyline([(0, 0), (30, 10), (10, 35), (0, 30)], close=True, dxfattribs={"layer": "CAD_OUTLINE"})  # 非轴对齐四边形
 
     ir, report = _extract_dxf(servo_ir, extra)
-    # 原有 10 实体 + 水平文本（新受控）照常识别，其余 3 个全部如实入账
-    assert report["entities_imported"] == 11
+    # 原有 10 实体照常识别，其余 2 个全部如实入账（文本/三角已是受控形状）
+    assert report["entities_imported"] == 10
     un = {(u["type"], u["layer"]): u for u in report["unrecognized"]}
     assert un[("ARC", "CAD_HOLES")]["count"] == 1
     assert "不猜" in un[("LINE", "CAD_HOLES")]["reason"]
-    assert un[("LWPOLYLINE", "CAD_OUTLINE")]["count"] == 1
-    assert ("TEXT", "CAD_DIM") not in un  # 文本已被识别，不再列账
-    assert sum(1 for e in ir["entities"] if e["kind"] == "text") == 1
-    assert len(ir["entities"]) == 11  # 识别面没被污染
+    assert un[("LWPOLYLINE", "CAD_OUTLINE")]["count"] == 1  # 四顶点非轴对齐不认
+    assert len(ir["entities"]) == 10  # 识别面没被污染
 
 
 def test_non_center_linetype_degraded_with_note(servo_ir: dict) -> None:

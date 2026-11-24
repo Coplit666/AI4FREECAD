@@ -121,6 +121,22 @@ def test_text_and_line_roundtrip_green(servo_ir: dict, tmp_path) -> None:
     assert result["missing"] == [] and result["extra"] == []
 
 
+def test_arrow_roundtrip_green(servo_ir: dict, tmp_path) -> None:
+    """含箭头的 IR → DXF → 回读对账全绿（M-J/J1：三角签名与 arrow_points 同构）。"""
+    ir = copy.deepcopy(servo_ir)
+    ir["layers"].append({"name": "CAD_PIPE", "color": "#22D3EE", "lineType": "CONTINUOUS", "visible": True})
+    ir["entities"].append({
+        "id": "arrow_1", "kind": "arrow", "layer": "CAD_PIPE",
+        "x": 3000, "y": 0, "size": 200, "direction": "right",
+    })
+    dxf = tmp_path / "a.dxf"
+    _build_to_file(ir, dxf)
+    result = reconcile(dxf, parse(ir))
+    assert result["status"] == "green"
+    assert result["matched"] == 11
+    assert result["missing"] == [] and result["extra"] == []
+
+
 def test_text_content_drift_detected(servo_ir: dict, tmp_path) -> None:
     """文本内容漂移即判红——内容即图数。"""
     ir = copy.deepcopy(servo_ir)

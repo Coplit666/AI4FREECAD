@@ -152,6 +152,14 @@ function extractPipes(text: string): Array<{ x1: number; y1: number; x2: number;
   return out;
 }
 
+/** 单标高符号抽取：EL±x.xxx（可在"标高"引导词后），可选"在 x=N"水平位置 */
+function extractElevationMark(text: string): { value: number; x: number } | null {
+  const m = new RegExp(`标高?\\s*EL\\s*([+\\-]?\\d+(?:\\.\\d+)?)`).exec(text);
+  if (!m) return null;
+  const xm = new RegExp(`在\\s*x\\s*=?\\s*(${NUM})`).exec(text);
+  return { value: Number(m[1]), x: xm ? Number(xm[1]) : 2000 };
+}
+
 export function parseSkeletonPlan(prompt: string): SkeletonPlan | null {
   return parseSkeletonWithDiagnosis(prompt).plan;
 }
@@ -174,9 +182,10 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   const size = extractSizePair(workText);
   const singleName = sequence ? null : extractTankName(workText);
   const explicitPipes = extractPipes(text);
+  const elevMark = extractElevationMark(text);
 
   const hasSequenceIntent = /→|->/.test(text);
-  if (!sequence && !singleName && rawNotes.length === 0 && explicitPipes.length === 0) {
+  if (!sequence && !singleName && rawNotes.length === 0 && explicitPipes.length === 0 && !elevMark) {
     return {
       plan: null,
       miss: {
@@ -197,35 +206,59 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   const gap = 3000; // 池间管段长度
 
   if (sequence) {
+    // 高程模式判定：每段 EL 齐备（"高程图 调节池 EL+4.50 → 中和池 EL+4.35"）
+    const elevs = sequence.map((seg) => {
+      const m = /EL\s*([+\-]?\d+(?:\.\d+)?)/i.exec(seg);
+      return m ? Number(m[1]) : null;
+    });
+    const isProfile = elevs.every((v) => v !== null);
+    const segName = (seg: string) =>
+      seg.replace(/EL\s*[+\-]?\d+(?:\.\d+)?/i, '').trim() || seg.trim();
+
     sequence.forEach((name, i) => {
-      // 装配序：前一构筑物 → 连接管线 → 当前构筑物（池-管交替，与语料快照同构）
+      const oy = isProfile && elevs[i] !== null ? Number((elevs[i]! * 1000).toFixed(2)) : 0;
+      // 装配序：前一构筑物 → 连接管线（高程模式为跌落线）→ 当前构筑物 → 标高符号
       if (i > 0) {
         const prevX = (i - 1) * (tankW + gap);
         const oxPrev = i * (tankW + gap);
+        const prevY = isProfile && elevs[i - 1] !== null ? Number((elevs[i - 1]! * 1000).toFixed(2)) : 0;
         steps.push({
           moduleId: 'DRAW_PROCESS_LINE',
-          rationale: `${seqNumber(i - 1)}${sequence[i - 1]} → ${seqNumber(i)}${name} 连接管线（流程序列直出）`,
+          rationale: `${seqNumber(i - 1)}${segName(sequence[i - 1])} → ${seqNumber(i)}${segName(name)} 连接管线（${isProfile ? '水面跌落线' : '流程序列'}直出）`,
           enabled: true,
-          params: { x1: prevX + tankW / 2, y1: 0, x2: oxPrev - tankW / 2, y2: 0, layer: 'CAD_PIPE' },
+          params: { x1: prevX + tankW / 2, y1: prevY, x2: oxPrev - tankW / 2, y2: oy, layer: 'CAD_PIPE', ...(isProfile ? { snap: 0 } : {}) },
         });
       }
       const ox = i * (tankW + gap);
       steps.push({
         moduleId: 'DRAW_PROCESS_TANK',
-        rationale: `工艺构筑物 ${seqNumber(i)}${name}（流程序列直出）`,
+        rationale: `工艺构筑物 ${seqNumber(i)}${segName(name)}（${isProfile ? '高程' : '流程'}序列直出）`,
         enabled: true,
         params: {
           width: tankW,
           height: tankH,
-          label: `${seqNumber(i)}${name}`,
+          label: `${seqNumber(i)}${segName(name)}`,
           labelHeight: 300,
           offsetX: ox,
-          offsetY: 0,
+          offsetY: oy,
           layer: 'CAD_TANK',
+          ...(isProfile ? { snap: 0 } : {}),
         },
       });
+      if (isProfile && elevs[i] !== null) {
+        steps.push({
+          moduleId: 'ADD_ELEVATION_MARK',
+          rationale: `标高符号 ${seqNumber(i)}${segName(name)} EL${elevs[i]! >= 0 ? '+' : ''}${elevs[i]!.toFixed(3)}（高程序列直出）`,
+          enabled: true,
+          params: { value: elevs[i]!, x: ox, layer: 'CAD_ELEV' },
+        });
+      }
     });
-    parts.push(`工艺流程 ${sequence.length} 个构筑物（${sequence.map((n, i) => `${seqNumber(i)}${n}`).join('→')}）`);
+    parts.push(
+      isProfile
+        ? `高程流程 ${sequence.length} 个构筑物（${sequence.map((n, i) => `${seqNumber(i)}${segName(n)} EL${elevs[i]! >= 0 ? '+' : ''}${elevs[i]!.toFixed(3)}`).join('→')}）`
+        : `工艺流程 ${sequence.length} 个构筑物（${sequence.map((n, i) => `${seqNumber(i)}${n}`).join('→')}）`
+    );
   } else if (singleName) {
     const ox = 0;
     steps.push({
@@ -253,6 +286,16 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
       params: { x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2, layer: 'CAD_PIPE' },
     });
     parts.push(`管线 (${p.x1},${p.y1})→(${p.x2},${p.y2})`);
+  }
+
+  if (!sequence && elevMark) {
+    steps.push({
+      moduleId: 'ADD_ELEVATION_MARK',
+      rationale: `标高符号 EL${elevMark.value >= 0 ? '+' : ''}${elevMark.value.toFixed(3)}（确定性解析）`,
+      enabled: true,
+      params: { value: elevMark.value, x: elevMark.x, layer: 'CAD_ELEV' },
+    });
+    parts.push(`标高 EL${elevMark.value >= 0 ? '+' : ''}${elevMark.value.toFixed(3)} @ x=${elevMark.x}`);
   }
 
   rawNotes.forEach((n, idx) => {

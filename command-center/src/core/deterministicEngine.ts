@@ -1,4 +1,5 @@
 import { INITIAL_CAD_MODULES } from './cadCatalog';
+import { validateProcessSequence, validateWaterQualityText } from './domainRules';
 import {
   CadDocumentState,
   CadEntity,
@@ -19,6 +20,7 @@ export function createInitialDocumentState(): CadDocumentState {
       { name: 'CAD_TEXT', color: '#94A3B8', lineType: 'CONTINUOUS', visible: true },
       { name: 'CAD_CENTER', color: '#FB7185', lineType: 'CENTER', visible: true },
       { name: 'CAD_DIM', color: '#FBBF24', lineType: 'CONTINUOUS', visible: true },
+      { name: 'CAD_ELEV', color: '#FBBF24', lineType: 'CONTINUOUS', visible: true },
     ],
     entities: [],
     commandLog: [],
@@ -149,10 +151,12 @@ export function validateStepAgainstContext(
   const boundsRule = getRule(rules, 'RULE_WORKPIECE_BOUNDS');
   const textRule = getRule(rules, 'RULE_TEXT_GEOMETRY');
   const lineRule = getRule(rules, 'RULE_LINE_GEOMETRY');
+  const elevRule = getRule(rules, 'RULE_ELEVATION_RANGE');
 
   const maxBound = boundsRule?.enabled ? (boundsRule.thresholdValue ?? 100000) : 500000;
   const textThreshold = textRule?.enabled ? (textRule.thresholdValue ?? 600) : 5000;
   const lineThreshold = lineRule?.enabled ? (lineRule.thresholdValue ?? 500) : 0;
+  const elevMax = elevRule?.enabled ? (elevRule.thresholdValue ?? 100) : 1000;
 
   if (step.moduleId === 'CREATE_LAYER') {
     const layerCheck = checkLayerName(step.params.layerName, step.stepId, rules);
@@ -282,6 +286,34 @@ export function validateStepAgainstContext(
         message: `字高 ${height} 超出总图可读区间 [150, ${textThreshold}]。`,
       });
     }
+    results.push(...validateWaterQualityText(content, step.stepId, rules));
+  }
+
+  if (step.moduleId === 'ADD_ELEVATION_MARK') {
+    const value = Number(step.params.value);
+    const layerCheck = checkLayerName(step.params.layer, step.stepId, rules);
+    if (layerCheck) results.push(layerCheck);
+
+    if (!Number.isFinite(value)) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: elevRule?.id || 'RULE_ELEVATION_RANGE',
+        ruleName: elevRule?.name || '标高数值域校验',
+        severity: 'block',
+        field: 'value',
+        message: '标高数值必须为有效数值（单位 m）。',
+      });
+    } else if (value < -20 || (elevRule?.enabled && value > elevMax)) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: elevRule?.id || 'RULE_ELEVATION_RANGE',
+        ruleName: elevRule?.name || '标高数值域校验',
+        severity: 'block',
+        field: 'value',
+        suggestedValue: Math.min(Math.max(value, -20), elevMax),
+        message: `标高 EL${value}m 超出厂区竖向设计区间 [-20, ${elevMax}]m。`,
+      });
+    }
   }
 
   if (step.moduleId === 'ADD_CENTERLINES' || step.moduleId === 'ADD_LINEAR_DIMENSION') {
@@ -365,6 +397,17 @@ export function validatePlanDeterministically(
     totalWarnings += results.filter((r) => r.severity === 'warn').length;
   }
 
+  const sequenceResults = validateProcessSequence(steps, rules);
+  for (const result of sequenceResults) {
+    checksByStep[result.stepId] = [...(checksByStep[result.stepId] ?? []), result];
+    if (result.severity === 'block') {
+      stepStatuses[result.stepId] = 'blocked';
+      totalBlocks += 1;
+    } else if (result.severity === 'warn') {
+      totalWarnings += 1;
+    }
+  }
+
   return { stepStatuses, checksByStep, totalBlocks, totalWarnings };
 }
 
@@ -412,7 +455,9 @@ export function executePlanStep(
 
   const gridRule = getRule(rules, 'RULE_GRID_SNAP');
   const gridStep = gridRule?.enabled ? (gridRule.thresholdValue ?? 1) : 0;
-  const snap = (v: number) => (gridStep > 0 ? applyGridSnap(v, gridStep) : v);
+  // 高程坐标是设计值：吸附会把 EL+4.35m 挪成 4.50m，池体/标高符号/跌落线彼此错位。
+  // 高程序列显式 snap: 0；普通 PFD 仍按网格吸附（既有行为不变）。
+  const snap = (v: number) => (step.params.snap === 0 ? v : (gridStep > 0 ? applyGridSnap(v, gridStep) : v));
 
   const nextDoc = cloneDocumentState(doc);
   let lispCommand = '';
@@ -516,6 +561,52 @@ export function executePlanStep(
     });
     lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_TEXT" "${x},${y}" ${height} "${content}")`;
     summary = `生成工艺注释文本 "${content}" @ (${x}, ${y})`;
+  }
+
+  if (step.moduleId === 'ADD_ELEVATION_MARK') {
+    const value = Number(step.params.value);
+    const x = snap(Number(step.params.x));
+    const layer = String(step.params.layer || 'CAD_ELEV');
+    nextDoc.layers = ensureLayer(nextDoc.layers, layer, 'CONTINUOUS', '#FBBF24');
+
+    // 标高值 ×1000 映射图形单位（1m = 1000）
+    const y = Number((value * 1000).toFixed(2));
+    const markSize = 200;
+    // 复合产出三实体：▽ 倒三角（尖端指向标高线）+ 水平标高线 + EL 数值文本
+    nextDoc.entities.push({
+      id: `elevtri_${step.stepId}`,
+      kind: 'arrow',
+      layer,
+      x,
+      y,
+      size: markSize,
+      direction: 'down',
+      sourceStepId: step.stepId,
+    });
+    nextDoc.entities.push({
+      id: `elevline_${step.stepId}`,
+      kind: 'line',
+      layer,
+      x1: x - 200,
+      y1: y,
+      x2: x + 900,
+      y2: y,
+      sourceStepId: step.stepId,
+    });
+    const sign = value >= 0 ? '+' : '-';
+    const elevText = `EL${sign}${Math.abs(value).toFixed(3)}`;
+    nextDoc.entities.push({
+      id: `elevtext_${step.stepId}`,
+      kind: 'text',
+      layer,
+      x: x + 1000,
+      y: y + 100,
+      height: 250,
+      content: elevText,
+      sourceStepId: step.stepId,
+    });
+    lispCommand = `(command "_-LAYER" "_S" "${layer}" "") (command "_PLINE" "${x},${y}" "${x - markSize / 2},${y + markSize}" "${x + markSize / 2},${y + markSize}" "_C" "") (command "_LINE" "${x},${y}" "${x + 900},${y}" "") (command "_TEXT" "${x + 1000},${y + 100}" 250 "${elevText}")`;
+    summary = `生成标高符号 ${elevText} @ (${x}, ${y})`;
   }
 
   if (step.moduleId === 'ADD_CENTERLINES') {
@@ -640,6 +731,21 @@ export function executeFullPlan(
   const checksByStep: Record<string, RuleCheckResult[]> = {};
   let blockedStepId: string | null = null;
 
+  // 全计划预检：任何 block（含末步水质词表/尺寸门禁）都整体零落盘，不能留“前半段已画”的半图。
+  const preflight = validatePlanDeterministically(steps, rules, initialDoc);
+  const firstBlocked = steps.find((s) => preflight.stepStatuses[s.stepId] === 'blocked');
+  if (firstBlocked) {
+    return {
+      nextDoc: cloneDocumentState(initialDoc),
+      executedStepIds: [],
+      blockedStepId: firstBlocked.stepId,
+      checksByStep: preflight.checksByStep,
+    };
+  }
+  const sequenceChecks = Object.values(preflight.checksByStep)
+    .flat()
+    .filter((r) => r.ruleId === 'RULE_PROCESS_SEQUENCE' || r.ruleId === 'RULE_PROCESS_SEQUENCE_REVIEW');
+
   for (const step of steps) {
     if (!step.enabled) {
       checksByStep[step.stepId] = [
@@ -655,7 +761,10 @@ export function executeFullPlan(
     }
 
     const res = executePlanStep(currentDoc, step, rules, timestamp);
-    checksByStep[step.stepId] = res.checks;
+    checksByStep[step.stepId] = [
+      ...res.checks,
+      ...sequenceChecks.filter((r) => r.stepId === step.stepId),
+    ];
     if (!res.executed) {
       blockedStepId = step.stepId;
       break; // fail-closed：首个拦截即停，后续步骤一律不执行

@@ -112,6 +112,8 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
         return `管线段 (${entity.x1}, ${entity.y1}) → (${entity.x2}, ${entity.y2})`;
       case 'text':
         return `文本 "${entity.content}" @ (${entity.x}, ${entity.y})`;
+      case 'arrow':
+        return `三角箭头 ${entity.size} 图形单位 朝${entity.direction === 'up' ? '上' : entity.direction === 'down' ? '下' : entity.direction === 'left' ? '左' : '右'} @ (${entity.x}, ${entity.y})`;
       case 'dimension':
         return `外廓标注 ${entity.label} (${entity.axis === 'horizontal' ? '水平' : '垂直'})`;
     }
@@ -385,6 +387,43 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     y2={entity.y2}
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 1.6 : 1.0}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setSelectedEntityId(entity.id);
+                    }}
+                    className="cursor-pointer"
+                  />
+                );
+              }
+
+              // 实心三角箭头：SVG polygon（流向箭头/标高符号 ▽ 共用原语）
+              if (entity.kind === 'arrow') {
+                const s = entity.size;
+                const half = s / 2;
+                const tip = { x: entity.x, y: entity.y };
+                let p1: { x: number; y: number };
+                let p2: { x: number; y: number };
+                if (entity.direction === 'down') {
+                  p1 = { x: entity.x - half, y: entity.y + s };
+                  p2 = { x: entity.x + half, y: entity.y + s };
+                } else if (entity.direction === 'up') {
+                  p1 = { x: entity.x - half, y: entity.y - s };
+                  p2 = { x: entity.x + half, y: entity.y - s };
+                } else if (entity.direction === 'right') {
+                  p1 = { x: entity.x - s, y: entity.y - half };
+                  p2 = { x: entity.x - s, y: entity.y + half };
+                } else {
+                  p1 = { x: entity.x + s, y: entity.y - half };
+                  p2 = { x: entity.x + s, y: entity.y + half };
+                }
+                return (
+                  <polygon
+                    key={entity.id}
+                    points={`${tip.x},${tip.y} ${p1.x},${p1.y} ${p2.x},${p2.y}`}
+                    fill={strokeColor}
+                    fillOpacity="0.9"
+                    stroke={strokeColor}
+                    strokeWidth={isSelected ? 1.2 : 0.6}
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);

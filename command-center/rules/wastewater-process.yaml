@@ -25,7 +25,7 @@
 #   构筑物包络阈值按总图常用幅面折算（10 万图形单位 = 100m）。
 # ============================================================================
 
-# 条文 5 → 编译 5
+# 条文 9 → 编译 9
 
 rules:
   - id: ENV.LAYER.001
@@ -130,3 +130,69 @@ rules:
       thresholdMax: 5000
       thresholdStep: 100
       derived: pipeLengthOk = 两端点有效 且 管段长度 >= 500 → 1，否则 0
+
+  - id: ENV.ELEV.001
+    target: PlanStep
+    description: 标高数值须位于厂区竖向设计区间（-20 ~ 100 m），超界标高将被确定性门禁拦截。
+    severity: ERROR
+    category: 工艺约束
+    source: Command Center 默认门禁（人工登记，-20m 深井下限为引擎硬下限）
+    when:
+      module: ADD_ELEVATION_MARK
+    check:
+      elevOk: ">=1"
+    ui:
+      engine: RULE_ELEVATION_RANGE
+      name: 标高数值域校验
+      enabled: true
+      thresholdLabel: 最高标高
+      thresholdValue: 100
+      thresholdUnit: m
+      thresholdMin: 20
+      thresholdMax: 200
+      thresholdStep: 5
+      derived: elevOk = -20 <= 标高 <= 100 → 1，否则 0（标高单位 m，×1000 映射图形单位）
+
+  - id: ENV.WQ.001
+    target: PlanStep
+    description: 进出水水质注释中的指标术语必须属于受控词表；未登记词或疑似拼写错误将被阻断。
+    severity: ERROR
+    category: 工艺约束
+    source: Command Center 化工废水词表（人工登记；只校术语，不校数值/限值/规范适用性）
+    when:
+      module: ADD_TEXT_NOTE
+    check:
+      wqVocabOk: ">=1"
+    ui:
+      engine: RULE_WATER_QUALITY_VOCAB
+      name: 水质指标词表校验
+      enabled: true
+      derived: wqVocabOk = 水质上下文内所有 ASCII 指标词均在受控词表 → 1；未知词/疑似拼写错误 → 0
+
+  - id: ENV.SEQ.001
+    target: Plan
+    description: 构筑物串行序列不得出现已登记的末端倒流或返回上游迁移；非法迁移在计划预检阶段整体阻断。
+    severity: ERROR
+    category: 工艺约束
+    source: Command Center 化工废水保守迁移表（人工登记；非通用规范，未登记迁移另行提示）
+    check:
+      seqLegal: ">=1"
+    ui:
+      engine: RULE_PROCESS_SEQUENCE
+      name: 构筑物序列工艺合法性
+      enabled: true
+      derived: seqLegal = 相邻已登记节点均不命中 FORBIDDEN_TRANSITIONS → 1；命中 → 0
+
+  - id: ENV.SEQ.002
+    target: Plan
+    description: 构筑物节点或相邻迁移未登记时只提示人工确认，不擅自判合法或非法。
+    severity: WARNING
+    category: 工艺约束
+    source: Command Center 化工废水保守迁移表（人工登记；未知不猜）
+    check:
+      seqRegistered: ">=1"
+    ui:
+      engine: RULE_PROCESS_SEQUENCE_REVIEW
+      name: 构筑物序列登记覆盖提示
+      enabled: true
+      derived: seqRegistered = 所有节点已登记且相邻迁移均在 ALLOWED_TRANSITIONS → 1；否则 0（只提示）

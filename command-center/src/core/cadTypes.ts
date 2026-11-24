@@ -5,6 +5,7 @@ export type CadModuleId =
   | 'DRAW_PROCESS_TANK'
   | 'DRAW_PROCESS_LINE'
   | 'ADD_TEXT_NOTE'
+  | 'ADD_ELEVATION_MARK'
   | 'ADD_CENTERLINES'
   | 'ADD_LINEAR_DIMENSION';
 
@@ -168,6 +169,19 @@ export interface CadLineEntity {
   sourceStepId: string;
 }
 
+/** 实心三角箭头（M-J/J1）：x/y=尖端点，size=底边长，direction=尖端朝向。
+ *  工艺管线流向箭头（正三角）与高程标高符号 ▽（倒三角）共用此原语。 */
+export interface CadArrowEntity {
+  id: string;
+  kind: 'arrow';
+  layer: string;
+  x: number;
+  y: number;
+  size: number;
+  direction: 'up' | 'down' | 'left' | 'right';
+  sourceStepId: string;
+}
+
 export interface CadDimensionEntity {
   id: string;
   kind: 'dimension';
@@ -190,6 +204,7 @@ export type CadEntity =
   | CadCenterlineEntity
   | CadLineEntity
   | CadTextEntity
+  | CadArrowEntity
   | CadDimensionEntity;
 
 export interface CadCommandEntry {
