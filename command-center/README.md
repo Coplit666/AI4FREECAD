@@ -23,7 +23,7 @@
               规则拦截（零落图）                  图纸状态 + AutoLISP 指令流 + 审计快照
 ```
 
-- `src/core/cadCatalog.ts` — 7 个工艺 CAD 模块 + 9 条确定性规则 + 化工废水 PFD / 高程图两个预设
+- `src/core/cadCatalog.ts` — 8 个工艺 CAD 模块 + 11 条确定性规则 + 化工废水 PFD / 高程图 / 平面布置图三个预设
 - `src/core/deterministicEngine.ts` — 校验/执行/审计，纯函数，可用 `npm test` 单测
 - `llmProvider.ts` — 通用 **OpenAI 兼容** LLM 客户端（不绑定服务商，详见下表）
 - `server.ts` — Express：`/api/plan`（LLM 规划 + 白名单消毒）、`/api/health`（含 LLM 配置状态）
@@ -255,6 +255,25 @@ curl http://localhost:3000/api/health
     单池 7%，全图可见文字可读）、基线保留 + 改图单"修改（按对象）宽 6000→8000（Δ+2000）"、
     `删除曝气池` 被拒给候选且计划不动、`删除中和反应池` 执行后 ENV.SEQ.002 给出"未登记工艺迁移"告警；
     `/api/health` 的 `editHits=4 / editRefusals=1` live。提交链 f5c5eba（K0）→ 0556d87（K1–K5）。
+- **M-L PFD 表达力 + 平面布置图 v1（2026-12-05 收官）** ✅
+  **圆池形**：新模块 `DRAW_ROUND_TANK`（diameter 口径）产出 `circle`(CAD_TANK, role=tank) + 居中名称文本；
+  门禁 `ENV.TANK.002` 圆池直径上限（`RULE_ROUND_TANK_DIAMETER`），直径模数对齐复用 `RULE_GRID_SNAP`；
+  标注锚定扩到圆池（`tankFrameOf` 归一为外接方框，圆池尺寸标注读作 `Ø… mm`）；`planLinks` 认两种池模块
+  并把圆池几何归一为 `width=height=diameter`；编辑器增"直径改写"与"插入圆形池"，矩形池改直径/圆池改宽高
+  一律 fail-closed 拒绝。**流向箭头**：`DRAW_PROCESS_LINE` 增 `arrow`（`none|mid`，opt-in 缺省不出），
+  方向由端点派生、位置取管段中点、尺寸 300（▽ 标高符号是 200，两者口径不同）；仅轴对齐生成
+  （DXF 装载只认四向等腰三角，斜向管线 warn 不出箭头），管长 < 300 放不下箭头即 block。
+  **平面布置图 v1**：句式 `平面布置：A (x,y) → B (x,y) → …`（独立 split——`extractSequence` 会把
+  `(x,y)` 当括号修饰剥掉；任一段缺坐标即 `layout-incomplete` fail-closed）；连接改**主导轴法**
+  （横/竖边到边，PFD 与高程图逐字节不变，圆池边界点 = 圆心 ± 半径）；新门禁 `ENV.LAYOUT.001`
+  构筑物不重叠（rect-rect / rect-circle / circle-circle，贴边不算；block 挂在真实池步上——
+  挂不存在的 stepId 会让计划级门禁静默放行）。新预设「化工废水处理站平面布置图」与解析器同构。
+  **验证当场修掉两个真 bug**：序列门禁只认矩形池（圆池被漏掉 → 既漏判非法迁移又误报"跳池"未登记迁移）；
+  骨架未命中原因没随错误体回传（LLM 不可达时用户只看到"端点不可达"，看不见解析为什么没接）。
+  **验收读数**：npm **187/187**；lint 零错误；pytest ir2dxf 46 + dxf2ir 24（载体行为零改动，只补测试）；
+  CLI 跨栈往返 18 实体 / 6 图层 / 签名差 0 / 未识别 0；浏览器布局预设 18 实体（1 圆池 + 4 箭头）、
+  重叠被拦且 0 实体、圆池改直径进改图单"Ø12000→Ø8000（Δ-4000）"、缺坐标句式给出
+  `layout-incomplete` 原因。提交链 2bbd78c（圆池）→ 5713194（箭头 + 平面布置）。
 - **M-H 引擎词汇表扩展（2026-11-22 规划并当日收官）** ✅ 收官（H1~H3 全落地）
   词汇表从 7 个可执行模块扩到 10 个：圆周孔阵(PCD)/矩形口袋腔/沉头孔（详见 `../HANDOFF.md`）：
   - **H1 ARRAY_PCD_HOLES 圆周孔阵** ✅：孔位 2π/N 精确均分（起始角 +X），数量域 2-24、
