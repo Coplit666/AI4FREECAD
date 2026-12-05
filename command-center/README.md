@@ -23,7 +23,7 @@
               规则拦截（零落图）                  图纸状态 + AutoLISP 指令流 + 审计快照
 ```
 
-- `src/core/cadCatalog.ts` — 6 个工艺 CAD 模块 + 5 条确定性规则 + 化工废水 PFD 预设
+- `src/core/cadCatalog.ts` — 7 个工艺 CAD 模块 + 9 条确定性规则 + 化工废水 PFD / 高程图两个预设
 - `src/core/deterministicEngine.ts` — 校验/执行/审计，纯函数，可用 `npm test` 单测
 - `llmProvider.ts` — 通用 **OpenAI 兼容** LLM 客户端（不绑定服务商，详见下表）
 - `server.ts` — Express：`/api/plan`（LLM 规划 + 白名单消毒）、`/api/health`（含 LLM 配置状态）
@@ -43,7 +43,7 @@ npm run dev                  # http://localhost:3000
 | `npm run lint` | TypeScript 类型检查（noEmit） |
 | `npm test` | 确定性引擎单测（node:test） |
 
-**零 AI 模式**：未配置 LLM 时，预设方案（伺服法兰板/导轨滑座/传感器支架）与手动模块编排
+**零 AI 模式**：未配置 LLM 时，预设方案（化工废水 PFD / 高程图）、受控编辑句式与手动模块编排
 完全可用——规划步骤跳过，确定性校验与执行不受影响。
 
 ## LLM 后端配置（OpenAI 兼容接口）
@@ -141,13 +141,13 @@ curl http://localhost:3000/api/health
   - **会话持久化** ✅ 图纸/审计/规则/计划跨刷新保留（fail-safe localStorage，
     版本号键，损坏即回退初始态）；「重置会话」按钮恢复初始演示方案。
   - **DXF 装载（能改图）** ✅ `POST /api/load-dxf` 调 `dxf2ir` 载体（工作区 `../dxf2ir/`，
-    与 ir2dxf 互补构成 IR↔DXF 双向）：**模板约束识别**——只认五类受控形状
-    （矩形/倒圆矩形/胶囊槽/圆/CENTER 线中心线/线性标注），认不出的一条不丢
-    如实列账；图层线型降级、ACI 颜色映射均明记 notes。判据：装载→导出→再装载
+    与 ir2dxf 互补构成 IR↔DXF 双向）：**模板约束识别**——只认九类受控实体
+    （矩形/倒圆矩形/胶囊槽/矩形口袋腔/圆/CENTER 线中心线/管线段/文本/三角箭头/线性标注），
+    认不出的一条不丢如实列账；图层线型降级、ACI 颜色映射均明记 notes。判据：装载→导出→再装载
     逐实体签名零差异（往返不变量，含幂等轮次）。
-  - **改图单导出** ✅（15f65d7）：`changeSheet.ts` 实体几何签名多重集 diff
+  - **改图单导出** ✅（15f65d7，M-K 升 v2）：`changeSheet.ts` 实体几何签名多重集 diff
     （参数变更 = 删除+新增对）+ 审计链 successorSnapshot 唯一读法 + Markdown 改图单
-    （schema `ai4cad.change-sheet/v1`，记录头含规则指纹）；审计页"改图单"格式
+    （schema `ai4cad.change-sheet/v2`，记录头含规则指纹）；审计页"改图单"格式
     （默认）+ 已提交记录选择器，浏览器实测渲染 ✓。
 - **M-F 规划质量与韧性（模型固定期，2026-11-22 规划）** ✅ 收官（F0~F4 全落地）
   前提：用户决定不再下载新模型，qwen3.5-9b（官方 llama.cpp b12606，8080，纯 CPU）固定为规划模型；
@@ -224,6 +224,37 @@ curl http://localhost:3000/api/health
   `SESSION_VERSION` 3→4：旧会话不得恢复旧规则快照并跳过新规则装载。
   **验收读数**：npm **104/104**；lint 零错误；浏览器 9 条规则、TOC 拦截零图、
   非法序列拦截零图、未知节点仅 1 告警并正常出 8 实体。全计划任一 block 均零落盘。
+- **M-K 修订闭环：P0 纠偏 → 确定性编辑 → 语义改图单（2026-12-05 收官）** ✅
+  **设计原则：编辑 = 改计划，不改图**——计划是唯一配方，图纸恒为"计划 + 规则"的纯函数
+  （全量从空图执行）；改图单 = diff(上次提交图纸, 新图纸)。零 LLM 调用、零 Python 载体改动。
+  - **K0 纠偏**（f5c5eba）：视口取景纯函数 `viewportMath.ts`（九类实体包络 + 8% 边距适配 +
+    模数网格档位，缩放域 0.002–200，描边 non-scaling-stroke、文字 8px 屏幕下限）——
+    旧 0.4 下限把可视范围钳在 1700×1150，工艺域池体根本进不了视野；改前基线不再被清空
+    （`planEditState.ts`：计划变动只摘执行标记，实体保留作改前基线，单步在脏态从空图起步）；
+    预设与解析器同构（两个预设的 `(moduleId, params)` 序列 = `parseSkeletonPlan(preset.prompt)`，
+    修掉高程第 3 条跌落线落进 ④ 池框、PFD 排放口尺寸/位置与解析器不一致）；
+    兜底提示词抽到 `src/server/planPipeline.ts` 并搬回环保域（判据：出现的模块 id 全在目录内、
+    `CAD_*` 全在六层标准图层内）；领域措辞唯一真源 `entityDescribe.ts`（改图单与视口共用）。
+  - **K1 确定性编辑解析器**（`skeletonEditor.ts` + `core/planLinks.ts`）：受控句式
+    改宽/改高/改标高/改名/方向移位/绝对移位/删除/插入/加标注；未动步骤保持 stepId；
+    管线只在"原本就是边到边连接"时才重连，否则不动并告警点名；删除补连、插入让位并重连、
+    编号顺延如实进摘要。fail-closed：目标找不到给候选、歧义拒绝、无变化拒绝、
+    高程计划插入缺标高拒绝、空计划拒绝；非编辑句式返回 null 照旧走创建骨架/LLM。
+    创建路径与编辑路径共用 `buildLinkParams`（创建输出逐字节不变，语料钉着）。
+  - **K2/K3 接线**：`/api/plan` 顺序 = 创建骨架 → 编辑 → LLM；编辑成功回新计划（白名单消毒、
+    保留 stepId/enabled、透传引擎级 `snap`），被拒 HTTP 200 给原因与候选；`/api/health`
+    增 `editHits / editRefusals`；前端请求带 `currentSteps`，编辑成功置脏态并短暂高亮被改步骤，
+    被拒出红卡（候选可点击填入提示词），引导卡增改宽/删池/追加/改标高模板。
+  - **K4 语义改图单**：审计记录带 `objects`（`objectNamesOfPlan`），改前/改后按（对象名, kind）
+    唯一配对给 Δ（矩形分"整体平移（尺寸未变）"与"宽 W1→W2（Δ）"；池框改了而名称文本只是
+    跟随移动时并成一行）；配不上的走"新增/删除对象"，老记录无 `objects` 退回纯几何明细（如实）。
+  - **K5 标注定位**：`ADD_CENTERLINES / ADD_LINEAR_DIMENSION` 增 `target`（空 = 最新基准构筑物，
+    现行为不变；给了却找不到即 block），`SESSION_VERSION` 4→5。
+  - **验收读数**：npm **159/159**（104 起步只增不减）；lint 零错误；pytest ir2dxf 46 + dxf2ir 23；
+    CLI 跨栈往返 21 实体 / 6 图层 / 签名差 0 / 未识别 0；浏览器三种尺度取景（PFD 1%、高程 2%、
+    单池 7%，全图可见文字可读）、基线保留 + 改图单"修改（按对象）宽 6000→8000（Δ+2000）"、
+    `删除曝气池` 被拒给候选且计划不动、`删除中和反应池` 执行后 ENV.SEQ.002 给出"未登记工艺迁移"告警；
+    `/api/health` 的 `editHits=4 / editRefusals=1` live。提交链 f5c5eba（K0）→ 0556d87（K1–K5）。
 - **M-H 引擎词汇表扩展（2026-11-22 规划并当日收官）** ✅ 收官（H1~H3 全落地）
   词汇表从 7 个可执行模块扩到 10 个：圆周孔阵(PCD)/矩形口袋腔/沉头孔（详见 `../HANDOFF.md`）：
   - **H1 ARRAY_PCD_HOLES 圆周孔阵** ✅：孔位 2π/N 精确均分（起始角 +X），数量域 2-24、
