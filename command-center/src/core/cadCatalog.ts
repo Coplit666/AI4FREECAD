@@ -310,6 +310,13 @@ export const INITIAL_CAD_MODULES: CadModuleDefinition[] = [
         description: '中心线超出构筑物包络的长度。',
       },
       {
+        key: 'target',
+        label: '标注目标构筑物',
+        type: 'string',
+        defaultValue: '',
+        description: '留空 = 依附最新基准构筑物；填构筑物名称则按名称定位，找不到即拦截。',
+      },
+      {
         key: 'layer',
         label: '目标图层',
         type: 'string',
@@ -347,6 +354,13 @@ export const INITIAL_CAD_MODULES: CadModuleDefinition[] = [
         step: 100,
         defaultValue: 1000,
         description: '尺寸线相对构筑物边缘的引出距离。',
+      },
+      {
+        key: 'target',
+        label: '标注目标构筑物',
+        type: 'string',
+        defaultValue: '',
+        description: '留空 = 依附最新基准构筑物；填构筑物名称则按名称定位，找不到即拦截。',
       },
       {
         key: 'layer',

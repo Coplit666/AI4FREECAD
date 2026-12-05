@@ -76,6 +76,8 @@ export const AuditExportView: React.FC<AuditExportViewProps> = ({
         status: effectiveSheetRecord.status,
         summary: effectiveSheetRecord.summary,
         rulesDigest,
+        // K4：老记录没有 objects → 改图单退回纯几何明细（如实）
+        objects: effectiveSheetRecord.objects,
       });
       return changeSheetToMarkdown(sheet);
     }

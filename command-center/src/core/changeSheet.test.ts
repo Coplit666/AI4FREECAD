@@ -9,6 +9,7 @@ import {
 } from './changeSheet';
 import { createInitialDocumentState, executeFullPlan } from './deterministicEngine';
 import { CAD_PRESETS, INITIAL_DETERMINISTIC_RULES } from './cadCatalog';
+import { objectNamesOfPlan } from './planLinks';
 import { CadDocumentState, PlanStep } from './cadTypes';
 
 function runPfdPreset(): { doc: CadDocumentState; steps: PlanStep[] } {
@@ -107,7 +108,7 @@ test('改图单 Markdown：完整结构与关键数字', () => {
     summary: '全量确定性执行 14 步',
     rulesDigest: 'a'.repeat(64),
   });
-  assert.equal(sheet.schema, 'ai4cad.change-sheet/v1');
+  assert.equal(sheet.schema, 'ai4cad.change-sheet/v2');
   assert.equal(sheet.engine, 'ai4cad-command-center@0.1.0');
   const md = changeSheetToMarkdown(sheet);
   assert.match(md, /# AI4CAD 改图单/);
@@ -126,4 +127,102 @@ test('实体签名：id/role 不同不产生假差', () => {
   };
   const b = { ...a, id: 'p2', sourceStepId: 's2' };
   assert.equal(entitySignature(a), entitySignature(b));
+});
+
+// ---- K4 对象级配对 ----
+
+function pfdSteps(): PlanStep[] {
+  return CAD_PRESETS[0].steps.map((s, i) => ({ ...s, stepId: `step_${i}`, status: 'pending' as const }));
+}
+
+function runSteps(steps: PlanStep[]): CadDocumentState {
+  return executeFullPlan(createInitialDocumentState(), steps, INITIAL_DETERMINISTIC_RULES).nextDoc;
+}
+
+test('K4 对象级配对：改池宽 → 修改行给 Δ（宽 W1→W2），零新增/零删除', () => {
+  const steps = pfdSteps();
+  const before = runSteps(steps);
+  const objects = objectNamesOfPlan(steps);
+  // 编辑器口径：池宽 6000→8000，相邻连接线按新池缘重连（x1 3000→4000）
+  const after = runSteps(
+    steps.map((s, i) =>
+      i === 0
+        ? { ...s, params: { ...s.params, width: 8000 } }
+        : i === 1
+          ? { ...s, params: { ...s.params, x1: 4000 } }
+          : s
+    )
+  );
+
+  const diff = diffDocuments(before, after, objects);
+  const tankRow = diff.modified.find((m) => m.object === '调节池' && m.kind === 'plate');
+  assert.ok(tankRow, '应配出调节池的池框修改行');
+  assert.match(tankRow.delta, /宽 6000→8000（Δ\+2000）/);
+  const pipeRow = diff.modified.find((m) => m.object === '管线:调节池→中和反应池');
+  assert.ok(pipeRow, '应配出连接线修改行');
+  assert.match(pipeRow.delta, /端点/);
+  assert.equal(diff.counts.added, 0);
+  assert.equal(diff.counts.removed, 0);
+  assert.equal(diff.addedObjects.length, 0);
+  assert.equal(diff.removedObjects.length, 0);
+  assert.equal(diff.counts.modified, diff.modified.length);
+});
+
+test('K4 平移 vs 改尺寸：池心移动记"整体平移（尺寸未变）"，名称文本跟随并成一行', () => {
+  const steps = pfdSteps();
+  const before = runSteps(steps);
+  const objects = objectNamesOfPlan(steps);
+  const after = runSteps(steps.map((s, i) => (i === 0 ? { ...s, params: { ...s.params, offsetX: 2000 } } : s)));
+
+  const diff = diffDocuments(before, after, objects);
+  const rows = diff.modified.filter((m) => m.object === '调节池');
+  assert.equal(rows.length, 1, '池框与名称文本应并成一行');
+  assert.equal(rows[0].kind, 'plate');
+  assert.match(rows[0].delta, /整体平移（尺寸未变）/);
+  assert.match(rows[0].delta, /名称文本跟随移动（内容未变）/);
+});
+
+test('K4 改图单 v2 文本：修改（按对象）在前；旧记录无 objects 退回纯几何明细', () => {
+  const steps = pfdSteps();
+  const before = runSteps(steps);
+  const after = runSteps(steps.map((s, i) => (i === 0 ? { ...s, params: { ...s.params, width: 8000 } } : s)));
+  const meta = {
+    recordId: 'audit_k4',
+    timestamp: '2026-12-05T00:00:00.000Z',
+    mode: 'batch',
+    executedModules: ['DRAW_PROCESS_TANK'],
+    status: 'committed',
+    summary: '全量确定性执行',
+    rulesDigest: 'b'.repeat(64),
+  };
+
+  const withObjects = changeSheetToMarkdown(
+    buildChangeSheet(before, after, { ...meta, objects: objectNamesOfPlan(steps) })
+  );
+  assert.match(withObjects, /### 修改（按对象）/);
+  assert.match(withObjects, /宽 6000→8000（Δ\+2000）/);
+
+  const legacy = changeSheetToMarkdown(buildChangeSheet(before, after, meta));
+  assert.ok(!legacy.includes('### 修改（按对象）'), '无 objects 的老记录不得假装认识对象');
+  assert.match(legacy, /### 新增实体/);
+  assert.match(legacy, /### 删除实体/);
+});
+
+test('K4 重名不配对：同名多件不猜，走对象级新增/删除', () => {
+  const plate = (id: string, stepId: string, width: number) => ({
+    id, kind: 'plate' as const, layer: 'CAD_TANK', x: 0, y: 0, width, height: 4000,
+    cornerRadius: 0, sourceStepId: stepId,
+  });
+  const before = createInitialDocumentState();
+  before.entities.push(plate('t1', 's1', 6000), plate('t3', 's3', 6000));
+  const after = createInitialDocumentState();
+  after.entities.push(plate('t2', 's2', 8000), plate('t4', 's4', 8000));
+  const diff = diffDocuments(before, after, { s1: '二沉池', s2: '二沉池', s3: '二沉池', s4: '二沉池' });
+  assert.equal(diff.modified.length, 0);
+  assert.equal(diff.addedObjects.length, 1);
+  assert.equal(diff.removedObjects.length, 1);
+  assert.equal(diff.addedObjects[0].object, '二沉池');
+  assert.equal(diff.removedObjects[0].object, '二沉池');
+  assert.equal(diff.counts.addedObjects, 2);
+  assert.equal(diff.counts.removedObjects, 2);
 });

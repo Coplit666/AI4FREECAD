@@ -337,3 +337,60 @@ test('K0-3 预设与骨架解析器同构：预设的 (moduleId, params) 序列 
     );
   }
 });
+
+test('K5 标注 target 按名称定位到指定构筑物（而非最新池）', () => {
+  const tank1 = createPlanStepFromModule('DRAW_PROCESS_TANK', 's1', '①调节池', {
+    width: 6000, height: 4000, label: '①调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK',
+  });
+  const tank2 = createPlanStepFromModule('DRAW_PROCESS_TANK', 's2', '②二沉池', {
+    width: 6000, height: 4000, label: '②二沉池', labelHeight: 300, offsetX: 9000, offsetY: 0, layer: 'CAD_TANK',
+  });
+  const cl = createPlanStepFromModule('ADD_CENTERLINES', 's3', '中心线', {
+    overhang: 500, layer: 'CAD_CENTER', target: '调节池',
+  });
+  const dim = createPlanStepFromModule('ADD_LINEAR_DIMENSION', 's4', '标注', {
+    axis: 'horizontal', offset: 1000, layer: 'CAD_DIM', target: '调节池',
+  });
+
+  const validation = validatePlanDeterministically([tank1, tank2, cl, dim], INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+  assert.equal(validation.totalBlocks, 0);
+
+  const exec = executeFullPlan(createInitialDocumentState(), [tank1, tank2, cl, dim], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  const hLine = exec.nextDoc.entities.find((e) => e.kind === 'centerline');
+  assert.ok(hLine && hLine.kind === 'centerline');
+  // 中心线以 ①调节池 (0,0) 为中心：x ∈ [-3500, 3500]（最新池是 ②二沉池 @ 9000，不能被误依附）
+  assert.equal(hLine.x1, -3500);
+  assert.equal(hLine.x2, 3500);
+  const d = exec.nextDoc.entities.find((e) => e.kind === 'dimension');
+  assert.ok(d && d.kind === 'dimension');
+  assert.equal(d.x1, -3000);
+  assert.equal(d.x2, 3000);
+});
+
+test('K5 标注 target 找不到 → 计划预检 block 且零产物；单步执行同样拦截', () => {
+  const tank = createPlanStepFromModule('DRAW_PROCESS_TANK', 's1', '①调节池', {
+    width: 6000, height: 4000, label: '①调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK',
+  });
+  const cl = createPlanStepFromModule('ADD_CENTERLINES', 's2', '中心线', {
+    overhang: 500, layer: 'CAD_CENTER', target: '曝气池',
+  });
+
+  const validation = validatePlanDeterministically([tank, cl], INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+  assert.equal(validation.totalBlocks, 1);
+  assert.equal(validation.stepStatuses['s2'], 'blocked');
+  assert.ok(
+    validation.checksByStep['s2'].some((c) => c.ruleId === 'RULE_ANNOTATION_TARGET' && c.severity === 'block')
+  );
+
+  const exec = executeFullPlan(createInitialDocumentState(), [tank, cl], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, 's2');
+  assert.equal(exec.nextDoc.entities.length, 0);
+
+  // 单步路径：图纸里没有该名称 → 不回落最新池，直接拦截
+  const tankRes = executePlanStep(createInitialDocumentState(), tank, INITIAL_DETERMINISTIC_RULES);
+  const clRes = executePlanStep(tankRes.nextDoc, cl, INITIAL_DETERMINISTIC_RULES);
+  assert.equal(clRes.executed, false);
+  assert.equal(clRes.nextDoc.entities.length, tankRes.nextDoc.entities.length);
+  assert.ok(clRes.checks.some((c) => c.ruleId === 'RULE_ANNOTATION_TARGET'));
+});

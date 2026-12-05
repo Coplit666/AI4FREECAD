@@ -236,6 +236,8 @@ export interface ExecutionAuditRecord {
   snapshotBefore: CadDocumentState;
   /** 执行时生效规则集内容指纹（canonical JSON sha256）——产物 → 规则快照追溯链 */
   rulesDigest?: string;
+  /** K4：执行时的对象名映射（stepId → 对象名，planLinks.objectNamesOfPlan）——改图单按对象配对 */
+  objects?: Record<string, string>;
 }
 
 export interface CadPreset {

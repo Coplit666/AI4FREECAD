@@ -23,6 +23,8 @@
  *  行为规格由黄金语料库钉住（skeletonCorpus.ts，逐条 node:test 回归）。纯函数。
  */
 
+import { buildLinkParams, seqNumber } from '../core/planLinks';
+
 export interface SkeletonStep {
   moduleId: string;
   rationale: string;
@@ -45,16 +47,11 @@ export interface SkeletonParseResult {
 }
 
 const NUM = String.raw`\d+(?:\.\d+)?`;
-/** 编辑/删除类请求不做骨架创建（fail-closed 交给 LLM 兜底如实作答）；
- *  动词与受控名词间允许少量修饰词（"删除二沉池"、"调整曝气池尺寸"） */
+/** 编辑/删除/插入类请求不做骨架创建（fail-closed 交给确定性编辑器或 LLM 兜底如实作答）；
+ *  动词与受控名词间允许少量修饰词（"删除二沉池"、"调整曝气池尺寸"）。
+ *  K1：插入意图（"在二沉池后面加一个排放口"/"加一个消毒池"）同样不得被当成池名直出。 */
 const EDIT_INTENT_RE =
-  /改成|改为|(?:修改|调整|变更)[\u4e00-\u9fa5]{0,4}(?:构筑物|尺寸|参数|宽度|高度|管线|标注|图层)|(?:删除|去掉|移除)\s*[\u4e00-\u9fa5]{0,6}(?:构筑物|池|井|管线|管线段|中心线|标注|文本|注释)/;
-
-/** 流程编号字符（构筑物顺序 → ①…⑩，超出用 n# 形式） */
-const SEQ_NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
-function seqNumber(i: number): string {
-  return i < SEQ_NUMBERS.length ? SEQ_NUMBERS[i] : `${i + 1}#`;
-}
+  /改成|改为|改名|重命名|(?:修改|调整|变更)[\u4e00-\u9fa5]{0,4}(?:构筑物|尺寸|参数|宽度|高度|管线|标注|图层)|(?:删除|去掉|移除)\s*[\u4e00-\u9fa5]{0,6}(?:构筑物|池|井|口|器|塔|床|管线|管线段|中心线|标注|文本|注释)|(?:加|添加|追加|插入|增设)[^，。；！？\n]{0,24}(?:池|井|口|器|塔|床)/;
 
 function axisOffset(text: string, axis: 'X' | 'Y'): number {
   const m = new RegExp(`${axis}\\s*=?\\s*([+\\-±]?)\\s*(${NUM})`).exec(text);
@@ -64,7 +61,7 @@ function axisOffset(text: string, axis: 'X' | 'Y'): number {
 }
 
 /** 尺寸对抽取：N×M 连写；显式 m/米 单位 → ×1000（工艺构筑物是米级，裸数字按图形单位） */
-function extractSizePair(text: string): { w: number; h: number } | null {
+export function extractSizePair(text: string): { w: number; h: number } | null {
   const m = new RegExp(`(${NUM})\\s*(m|米)?\\s*[x×]\\s*(${NUM})\\s*(m|米)?`).exec(text);
   if (!m) return null;
   let w = Number(m[1]);
@@ -226,7 +223,12 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
           moduleId: 'DRAW_PROCESS_LINE',
           rationale: `${seqNumber(i - 1)}${segName(sequence[i - 1])} → ${seqNumber(i)}${segName(name)} 连接管线（${isProfile ? '水面跌落线' : '流程序列'}直出）`,
           enabled: true,
-          params: { x1: prevX + tankW / 2, y1: prevY, x2: oxPrev - tankW / 2, y2: oy, layer: 'CAD_PIPE', ...(isProfile ? { snap: 0 } : {}) },
+          // 共享连接构造器（planLinks.buildLinkParams）：创建路径与编辑路径同一公式
+          params: buildLinkParams(
+            { offsetX: prevX, offsetY: prevY, width: tankW, height: tankH },
+            { offsetX: oxPrev, offsetY: oy, width: tankW, height: tankH },
+            isProfile
+          ),
         });
       }
       const ox = i * (tankW + gap);

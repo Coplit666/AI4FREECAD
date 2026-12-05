@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildPlanJsonSchema,
   buildSystemInstruction,
+  sanitizeCurrentSteps,
   sanitizeModuleParams,
   sanitizeSteps,
 } from './planPipeline';
@@ -132,4 +133,51 @@ test('sanitizeModuleParams 按目录补齐缺省参数（未给的键回 default
   );
   assert.equal(out.width, 6000);
   assert.equal(out.height, 4000);
+});
+
+test('K2 编辑路径消毒：保留 stepId / enabled，并透传引擎级 snap（不丢高程语义）', () => {
+  const steps = sanitizeSteps(
+    {
+      steps: [
+        {
+          stepId: 'step_9',
+          moduleId: 'DRAW_PROCESS_LINE',
+          rationale: '跌落线',
+          enabled: false,
+          params: { x1: 21000, y1: 4100, x2: 24000, y2: 3600, layer: 'CAD_PIPE', snap: 0 },
+        },
+        {
+          moduleId: 'DRAW_PROCESS_TANK',
+          rationale: '创建路径无 stepId',
+          params: { width: 6000, height: 4000, label: '调节池' },
+        },
+      ],
+    },
+    INITIAL_CAD_MODULES
+  );
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].stepId, 'step_9');
+  assert.equal(steps[0].enabled, false);
+  assert.equal(steps[0].params.snap, 0);
+  assert.equal(steps[1].stepId, undefined);
+  assert.equal(steps[1].enabled, true);
+  assert.equal(steps[1].params.snap, undefined); // 没给就不补
+});
+
+test('K2 sanitizeCurrentSteps：白名单外的模块/参数丢弃，stepId 去重保序', () => {
+  const out = sanitizeCurrentSteps([
+    { stepId: 'a', moduleId: 'DRAW_PROCESS_TANK', rationale: '池', params: { width: 6000, bogus: 1 } },
+    { stepId: 'a', moduleId: 'DRAW_PROCESS_LINE', rationale: '线', params: { x1: 0, y1: 0, x2: 3000, y2: 0 } },
+    { stepId: 'b', moduleId: 'DRAW_BASE_PLATE', rationale: '已删模块', params: {} },
+    { moduleId: 'ADD_ELEVATION_MARK', rationale: '标高', params: { value: 4.5, x: 0 } },
+    'not-an-object',
+    null,
+  ]);
+  assert.deepEqual(out.map((s) => s.stepId), ['a', 'a_2', 'cur_3']);
+  assert.deepEqual(out.map((s) => s.moduleId), ['DRAW_PROCESS_TANK', 'DRAW_PROCESS_LINE', 'ADD_ELEVATION_MARK']);
+  assert.ok(!('bogus' in out[0].params));
+  assert.equal(out[0].params.width, 6000);
+  assert.equal(out[2].params.value, 4.5);
+  assert.equal(sanitizeCurrentSteps('nope').length, 0);
+  assert.equal(sanitizeCurrentSteps(undefined).length, 0);
 });

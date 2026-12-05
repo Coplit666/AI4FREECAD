@@ -301,10 +301,18 @@ export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }
   },
 ];
 
+/** K3 编辑引导卡素材：受控编辑句式模板（按计划里的构筑物名一键填入） */
+export const SKELETON_EDIT_TEMPLATES: Array<{ label: string; prompt: (tank: string) => string }> = [
+  { label: '改宽', prompt: (t) => `把${t}的宽度改成 8000` },
+  { label: '删池', prompt: (t) => `删除${t}` },
+  { label: '追加', prompt: (t) => `在${t}后面加一个臭氧氧化池` },
+  { label: '改标高', prompt: (t) => `把${t}标高改成 EL+3.80` },
+];
+
 /** miss 原因 → 用户可读提示（skeletonParser 的 SkeletonMissReason 全覆盖 + unknown 兜底） */
 export const SKELETON_MISS_HINTS: Record<string, string> = {
   'empty-prompt': '提示为空',
-  'edit-intent': '编辑/删除类请求由 LLM 兜底处理（骨架解析器只管创建请求）',
+  'edit-intent': '该编辑句式不在受控清单',
   'no-anchor': '未识别到工艺锚点——可用句式：构筑物序列（A→B→C）、单构筑物（8000x5000 的调节池）、管线（从 (x,y) 到 (x,y)）、引号注释文本',
   unknown: '提示句式超出骨架词汇',
 };

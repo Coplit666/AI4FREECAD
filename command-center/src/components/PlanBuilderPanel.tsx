@@ -12,7 +12,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CAD_PRESETS } from '../core/cadCatalog';
-import { SKELETON_MISS_HINTS, SKELETON_TEMPLATE_EXAMPLES } from '../server/skeletonCorpus';
+import {
+  SKELETON_EDIT_TEMPLATES,
+  SKELETON_MISS_HINTS,
+  SKELETON_TEMPLATE_EXAMPLES,
+} from '../server/skeletonCorpus';
+import { stripSeqNumber } from '../core/planLinks';
 import {
   CadModuleDefinition,
   CadModuleId,
@@ -43,6 +48,11 @@ interface PlanBuilderPanelProps {
   onMoveStep: (stepId: string, direction: 'up' | 'down') => void;
   onRemoveStep: (stepId: string) => void;
   onAddModule: (moduleId: CadModuleId) => void;
+  /** K3：确定性编辑被拒（原因 + 候选池名） */
+  editRefusal?: { reason: string; message: string; candidates: string[] } | null;
+  onDismissEditRefusal?: () => void;
+  /** K3：刚被编辑改动的步骤（短暂高亮） */
+  highlightStepIds?: string[];
 }
 
 export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
@@ -66,8 +76,17 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
   onMoveStep,
   onRemoveStep,
   onAddModule,
+  editRefusal,
+  onDismissEditRefusal,
+  highlightStepIds,
 }) => {
   const [selectedAddModule, setSelectedAddModule] = useState<CadModuleId>('DRAW_PROCESS_TANK');
+
+  /** K3：编辑模板锚定的构筑物名（取计划里第一个池，去掉 ① 编号） */
+  const firstTankName = useMemo(() => {
+    const tank = steps.find((s) => s.moduleId === 'DRAW_PROCESS_TANK');
+    return tank ? stripSeqNumber(String(tank.params.label ?? '')) : '';
+  }, [steps]);
 
   // F3 重复步检测：与更早步骤的模块+参数完全一致 → 幻觉标记（badge 由步骤卡片渲染）
   const duplicateOf = useMemo(() => {
@@ -183,6 +202,71 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
             </div>
           </div>
         )}
+
+        {/* K3 编辑被拒卡：计划不动，给原因与候选（目标不存在时候选可点击填入提示词） */}
+        {editRefusal && (
+          <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 flex flex-col gap-2">
+            <p className="leading-relaxed">
+              <span className="font-semibold">确定性编辑被拒</span>（{editRefusal.reason}）：
+              {editRefusal.message}
+            </p>
+            {editRefusal.candidates.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-red-700">计划里的构筑物：</span>
+                {editRefusal.reason === 'target-not-found'
+                  ? editRefusal.candidates.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => onPromptChange(`把${name}的宽度改成 8000`)}
+                        className="px-2 py-1 text-xs font-medium text-red-800 bg-white border border-red-300 hover:bg-red-100 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        {name}
+                      </button>
+                    ))
+                  : editRefusal.candidates.map((name) => (
+                      <span
+                        key={name}
+                        className="px-2 py-1 text-xs font-medium text-red-800 bg-white border border-red-200 rounded-md whitespace-nowrap"
+                      >
+                        {name}
+                      </span>
+                    ))}
+              </div>
+            )}
+            {onDismissEditRefusal && (
+              <button
+                type="button"
+                onClick={onDismissEditRefusal}
+                className="self-start text-xs underline"
+              >
+                知道了
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* K3 编辑引导卡：有计划时才显示（编辑 = 改计划，不改图） */}
+        {steps.length > 0 && firstTankName && (
+          <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800 flex flex-col gap-2">
+            <p className="leading-relaxed">
+              <span className="font-semibold">确定性编辑</span>（零 LLM 调用，改计划不改图）：
+              点模板填入提示词，再点「生成执行计划」。
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {SKELETON_EDIT_TEMPLATES.map((t) => (
+                <button
+                  key={t.label}
+                  type="button"
+                  onClick={() => onPromptChange(t.prompt(firstTankName))}
+                  className="px-2.5 py-1.5 text-xs font-medium text-blue-800 bg-white border border-blue-300 hover:bg-blue-100 rounded-md transition-colors whitespace-nowrap"
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Deterministic Execution Plan Sequence */}
@@ -252,7 +336,9 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
                   id={`plan-step-el-${step.stepId}`}
                   data-testid={`plan-step-${index}`}
                   className={`border rounded-lg p-3 transition-colors ${
-                    !step.enabled
+                    highlightStepIds?.includes(step.stepId)
+                      ? 'bg-blue-50 border-blue-400 ring-2 ring-blue-300'
+                      : !step.enabled
                       ? 'bg-slate-50 border-slate-200 opacity-65'
                       : status === 'blocked'
                       ? 'bg-red-50/30 border-red-300'

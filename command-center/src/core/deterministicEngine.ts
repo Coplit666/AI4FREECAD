@@ -1,5 +1,6 @@
 import { INITIAL_CAD_MODULES } from './cadCatalog';
 import { validateProcessSequence, validateWaterQualityText } from './domainRules';
+import { stripSeqNumber } from './planLinks';
 import {
   CadDocumentState,
   CadEntity,
@@ -80,6 +81,52 @@ function findLatestPlate(entities: CadEntity[]): CadPlateEntity | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * K5 标注定位：按构筑物名称找池框。名称文本与池框同源（同一 sourceStepId）才算数，
+ * 独立注释文本即便内容相同也不会被误认成构筑物。
+ */
+function findPlateByTarget(entities: CadEntity[], target: string): CadPlateEntity | undefined {
+  const want = stripSeqNumber(target);
+  if (!want) return undefined;
+  for (let i = entities.length - 1; i >= 0; i--) {
+    const e = entities[i];
+    if (e.kind !== 'text' || stripSeqNumber(e.content) !== want) continue;
+    const plate = entities.find((p) => p.kind === 'plate' && p.sourceStepId === e.sourceStepId);
+    if (plate) return plate as CadPlateEntity;
+  }
+  return undefined;
+}
+
+/** K5 计划级预检：标注步给了 target 却在计划里找不到对应构筑物 → block（不猜）。 */
+export function validateAnnotationTargets(
+  steps: PlanStep[],
+  _rules: DeterministicRule[]
+): RuleCheckResult[] {
+  const tankNames: string[] = [];
+  const results: RuleCheckResult[] = [];
+  for (const step of steps) {
+    if (!step.enabled) continue;
+    if (step.moduleId === 'DRAW_PROCESS_TANK') {
+      tankNames.push(stripSeqNumber(String(step.params.label ?? '')));
+      continue;
+    }
+    if (step.moduleId !== 'ADD_CENTERLINES' && step.moduleId !== 'ADD_LINEAR_DIMENSION') continue;
+    const target = String(step.params.target ?? '').trim();
+    if (!target) continue;
+    const name = stripSeqNumber(target);
+    if (tankNames.includes(name)) continue;
+    results.push({
+      stepId: step.stepId,
+      ruleId: 'RULE_ANNOTATION_TARGET',
+      ruleName: '标注依附实体校验',
+      severity: 'block',
+      field: 'target',
+      message: `标注目标 "${target}" 在计划中找不到对应构筑物（已有：${tankNames.join('、') || '无'}）。`,
+    });
+  }
+  return results;
 }
 
 function getRule(rules: DeterministicRule[], id: string): DeterministicRule | undefined {
@@ -397,8 +444,12 @@ export function validatePlanDeterministically(
     totalWarnings += results.filter((r) => r.severity === 'warn').length;
   }
 
-  const sequenceResults = validateProcessSequence(steps, rules);
-  for (const result of sequenceResults) {
+  // 计划级附加门禁：工艺序列合法性（M-J）+ 标注目标可解性（K5）
+  const planLevelResults = [
+    ...validateProcessSequence(steps, rules),
+    ...validateAnnotationTargets(steps, rules),
+  ];
+  for (const result of planLevelResults) {
     checksByStep[result.stepId] = [...(checksByStep[result.stepId] ?? []), result];
     if (result.severity === 'block') {
       stepStatuses[result.stepId] = 'blocked';
@@ -610,7 +661,27 @@ export function executePlanStep(
   }
 
   if (step.moduleId === 'ADD_CENTERLINES') {
-    const plate = findLatestPlate(nextDoc.entities);
+    // K5：给了 target 就按名称定位，找不到即拦截（不回落最新池）
+    const target = String(step.params.target ?? '').trim();
+    const plate = target
+      ? findPlateByTarget(nextDoc.entities, target)
+      : findLatestPlate(nextDoc.entities);
+    if (target && !plate) {
+      return {
+        nextDoc: doc,
+        executed: false,
+        checks: [
+          {
+            stepId: step.stepId,
+            ruleId: 'RULE_ANNOTATION_TARGET',
+            ruleName: '标注依附实体校验',
+            severity: 'block',
+            field: 'target',
+            message: `标注目标 "${target}" 在当前图纸中找不到对应构筑物。`,
+          },
+        ],
+      };
+    }
     if (plate) {
       const overhang = Number(step.params.overhang || 500);
       const layer = String(step.params.layer || 'CAD_CENTER');
@@ -649,7 +720,26 @@ export function executePlanStep(
   }
 
   if (step.moduleId === 'ADD_LINEAR_DIMENSION') {
-    const plate = findLatestPlate(nextDoc.entities);
+    const target = String(step.params.target ?? '').trim();
+    const plate = target
+      ? findPlateByTarget(nextDoc.entities, target)
+      : findLatestPlate(nextDoc.entities);
+    if (target && !plate) {
+      return {
+        nextDoc: doc,
+        executed: false,
+        checks: [
+          {
+            stepId: step.stepId,
+            ruleId: 'RULE_ANNOTATION_TARGET',
+            ruleName: '标注依附实体校验',
+            severity: 'block',
+            field: 'target',
+            message: `标注目标 "${target}" 在当前图纸中找不到对应构筑物。`,
+          },
+        ],
+      };
+    }
     if (plate) {
       const axis = step.params.axis === 'vertical' ? 'vertical' : 'horizontal';
       const offset = Number(step.params.offset || 1000);

@@ -16,9 +16,11 @@ import {
 } from './llmProvider.ts';
 import { load_rules_dir, RuleFileError } from './src/server/ruleLoader.ts';
 import { parseSkeletonWithDiagnosis } from './src/server/skeletonParser.ts';
+import { parseSkeletonEdit } from './src/server/skeletonEditor.ts';
 import {
   buildPlanJsonSchema,
   buildSystemInstruction,
+  sanitizeCurrentSteps,
   sanitizeSteps,
   type PlanParsed,
   type SanitizedStep,
@@ -42,8 +44,9 @@ const OUT_DIR = path.join(__dirname, 'out');
 /** ir2dxf 编译子进程超时（ms）。 */
 const EXEC_TIMEOUT_MS = 60000;
 
-/** LLM 塌缩观测（F1）+ 骨架命中观测（G3）：进程生命周期内的规划请求数 / 采样数 /
- *  失败采样数 / 骨架直出命中数 / 骨架未命中原因分布（指导词汇扩展优先级） */
+/** LLM 塌缩观测（F1）+ 骨架命中观测（G3）+ 确定性编辑观测（K2）：进程生命周期内的
+ *  规划请求数 / 采样数 / 失败采样数 / 骨架直出命中数 / 骨架未命中原因分布（指导词汇扩展优先级）/
+ *  编辑命中数 / 编辑拒绝数 */
 const llmStats = {
   since: new Date().toISOString(),
   requests: 0,
@@ -51,6 +54,8 @@ const llmStats = {
   failedSamples: 0,
   skeletonHits: 0,
   skeletonMisses: {} as Record<string, number>,
+  editHits: 0,
+  editRefusals: 0,
 };
 
 type PlanAttempt = { intentSummary?: string; steps: SanitizedStep[] };
@@ -147,6 +152,8 @@ async function startServer() {
         failedSamples: llmStats.failedSamples,
         skeletonHits: llmStats.skeletonHits,
         skeletonMisses: llmStats.skeletonMisses,
+        editHits: llmStats.editHits,
+        editRefusals: llmStats.editRefusals,
       },
     });
   });
@@ -183,7 +190,7 @@ async function startServer() {
       }
 
       // F4 确定性骨架解析器（首选）：模板需求零 LLM 调用直出——零塌缩零幻觉零等待；
-      // 解析不出的自由文本回退 LLM 路径（best-of-N + 门禁），miss 原因计入观测（G3）。
+      // 解析不出的自由文本先试确定性编辑（K2），仍不是编辑句式才回退 LLM（best-of-N + 门禁）。
       const skeletonResult = parseSkeletonWithDiagnosis(prompt);
       if (skeletonResult.plan) {
         llmStats.skeletonHits++;
@@ -197,6 +204,42 @@ async function startServer() {
       }
       const skeletonMiss = skeletonResult.miss?.reason ?? 'unknown';
       llmStats.skeletonMisses[skeletonMiss] = (llmStats.skeletonMisses[skeletonMiss] ?? 0) + 1;
+
+      // K2 确定性编辑（编辑 = 改计划，不改图）：识别受控编辑句式 → 新计划；
+      // 被拒时如实返回原因与候选，计划不动（HTTP 200，前端给横幅）。
+      const currentSteps = sanitizeCurrentSteps(req.body?.currentSteps);
+      const edit = parseSkeletonEdit(prompt, currentSteps);
+      if (edit) {
+        if (edit.applied) {
+          llmStats.editHits++;
+          res.json({
+            intentSummary: edit.summary,
+            steps: sanitizeSteps({ steps: edit.steps }, INITIAL_CAD_MODULES),
+            skeleton: true,
+            edit: {
+              applied: true,
+              ops: edit.ops,
+              summary: edit.summary,
+              warnings: edit.warnings,
+              changedStepIds: edit.changedStepIds,
+            },
+            llm: { model: '(deterministic editor)', baseUrl: null, consensus: null },
+          });
+          return;
+        }
+        llmStats.editRefusals++;
+        res.json({
+          skeleton: false,
+          edit: {
+            applied: false,
+            reason: edit.reason,
+            message: edit.message,
+            candidates: edit.candidates ?? [],
+          },
+          llm: { model: '(deterministic editor)', baseUrl: null, consensus: null },
+        });
+        return;
+      }
 
       const config = readLlmConfig();
       if (!config) {

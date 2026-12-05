@@ -10,7 +10,8 @@ export const SESSION_KEY = 'ai4cad.session.v1';
 // M-I：领域转向环保工艺（模块/规则/预设全置换）后旧机械会话的冻结 catalog/rules 会
 // 掩盖新域词汇，bump 让旧会话整体作废重引导（fail-safe 设计内，3 于 2026-11-22 M-I）
 // M-J 后续规则深化：旧会话会恢复旧规则快照并跳过登记装载，4 于 2026-11-24 递增。
-export const SESSION_VERSION = 4;
+// M-K/K5：catalog 增标注 target 参数——旧会话的冻结 catalog 会吞掉 target，5 于 2026-12-05 递增。
+export const SESSION_VERSION = 5;
 
 export interface KVStore {
   getItem(key: string): string | null;

@@ -40,6 +40,7 @@ import {
   validatePlanDeterministically,
 } from './core/deterministicEngine';
 import { canonical_json, content_sha256 } from './core/digest';
+import { objectNamesOfPlan } from './core/planLinks';
 import {
   PLAN_DIRTY_NOTICE,
   nextDocAfterPlanEdit,
@@ -123,6 +124,15 @@ export default function App() {
   const [rulesNote, setRulesNote] = useState<string | null>(null);
   /** K0-2：计划与当前图纸是否脱钩（true = 视口保留上次提交图纸作为改前基线） */
   const [planDirty, setPlanDirty] = useState<boolean>(false);
+  /** K3：确定性编辑被拒（原因 + 候选池名；候选可点击填入提示词） */
+  const [editRefusal, setEditRefusal] = useState<{
+    reason: string;
+    message: string;
+    candidates: string[];
+  } | null>(null);
+  /** K3：刚被编辑改动的步骤（短暂高亮） */
+  const [highlightStepIds, setHighlightStepIds] = useState<string[]>([]);
+  const highlightTimer = useRef<number | null>(null);
 
   // 计划变动统一入口：只摘执行标记、保留实体（改前基线），横幅只提示一次
   const markPlanEdited = () => {
@@ -172,6 +182,9 @@ export default function App() {
 
   // M-D②：执行时生效规则集内容指纹——审计记录与导出共用（产物 → 规则快照追溯链）
   const rulesDigest = useMemo(() => content_sha256(canonical_json(rules)), [rules]);
+
+  // K4：计划的对象名映射（stepId → 对象名），执行时随审计记录落账，改图单据此按对象配对
+  const planObjects = useMemo(() => objectNamesOfPlan(steps), [steps]);
 
   // 会话持久化：任一状态变更即存（损坏/配额失败静默，见 persistence.ts）。
   // 不含瞬态 UI 状态（banner/错误/tab）与视口光标——那些不该跨刷新存在。
@@ -271,6 +284,7 @@ export default function App() {
         body: JSON.stringify({
           prompt: trimmed,
           moduleCatalog: catalog,
+          currentSteps: steps,
           currentDocSummary: {
             hasPlate: Boolean(plateEntity),
             width: plateEntity && plateEntity.kind === 'plate' ? plateEntity.width : undefined,
@@ -283,6 +297,67 @@ export default function App() {
         setAiError(data?.error || 'AI 规划服务响应异常，请检查输入或稍后重试。');
         return;
       }
+
+      // K3 确定性编辑分支：applied=true → 换计划（保留图纸作改前基线）；false → 计划不动、给原因与候选
+      const edit = data.edit as
+        | {
+            applied: true;
+            summary: string;
+            warnings?: string[];
+            changedStepIds?: string[];
+          }
+        | { applied: false; reason: string; message: string; candidates?: string[] }
+        | undefined;
+
+      if (edit && edit.applied === false) {
+        setSkeletonMiss(null);
+        setEditRefusal({
+          reason: edit.reason,
+          message: edit.message,
+          candidates: edit.candidates ?? [],
+        });
+        setExecutionBanner({ tone: 'error', text: `编辑被拒（${edit.reason}）：${edit.message}` });
+        return;
+      }
+
+      if (edit && edit.applied === true) {
+        const editedSteps: PlanStep[] = (data.steps || []).map(
+          (
+            s: {
+              stepId?: string;
+              moduleId: CadModuleId;
+              rationale: string;
+              enabled?: boolean;
+              params: Record<string, string | number>;
+            },
+            idx: number
+          ) => ({
+            stepId: s.stepId || `edit_step_${Date.now()}_${idx}`,
+            moduleId: s.moduleId,
+            rationale: s.rationale,
+            enabled: s.enabled !== false,
+            params: s.params,
+            status: 'pending' as const,
+          })
+        );
+        setSkeletonMiss(null);
+        setEditRefusal(null);
+        setIntentSummary(edit.summary);
+        setSteps(editedSteps);
+        markPlanEdited();
+        setExecutionBanner({
+          tone: 'neutral',
+          text: `${edit.summary}${
+            edit.warnings?.length ? `；告警：${edit.warnings.join('；')}` : ''
+          }。视口仍是上次提交图纸（改前基线），执行后改图单给出真实差异。`,
+        });
+        setHighlightStepIds(edit.changedStepIds ?? []);
+        if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
+        highlightTimer.current = window.setTimeout(() => setHighlightStepIds([]), 2600);
+        return;
+      }
+
+      setEditRefusal(null);
       setSkeletonMiss(data.skeleton === false ? data.skeletonMiss ?? 'unknown' : null);
 
       const nextSteps: PlanStep[] = (data.steps || []).map(
@@ -391,6 +466,7 @@ export default function App() {
         summary: `在步骤 ${blockedStep?.moduleId || ''} 触发确定性规则拦截，已中止提交`,
         snapshotBefore,
         rulesDigest,
+        objects: planObjects,
       };
       setAuditLog((prev) => [record, ...prev]);
       setExecutionBanner({
@@ -414,6 +490,7 @@ export default function App() {
       summary: `全量确定性执行 ${result.executedStepIds.length} 步，生成 ${result.nextDoc.entities.length} 个几何实体`,
       snapshotBefore,
       rulesDigest,
+      objects: planObjects,
     };
     setAuditLog((prev) => [record, ...prev]);
     setExecutionBanner({
@@ -455,6 +532,7 @@ export default function App() {
           summary: `单步执行 ${nextStep.moduleId} 被规则拦截：${blockMsg}`,
           snapshotBefore,
           rulesDigest,
+          objects: planObjects,
         },
         ...prev,
       ]);
@@ -480,6 +558,7 @@ export default function App() {
         summary: `单步执行 ${nextStep.moduleId} 成功`,
         snapshotBefore,
         rulesDigest,
+        objects: planObjects,
       },
       ...prev,
     ]);
@@ -740,6 +819,9 @@ export default function App() {
                 onMoveStep={handleMoveStep}
                 onRemoveStep={handleRemoveStep}
                 onAddModule={handleAddModule}
+                editRefusal={editRefusal}
+                onDismissEditRefusal={() => setEditRefusal(null)}
+                highlightStepIds={highlightStepIds}
               />
 
               <div className="flex-1 min-w-0 w-full flex flex-col gap-5">

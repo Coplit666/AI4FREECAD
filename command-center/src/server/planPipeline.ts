@@ -9,18 +9,21 @@
  * 出现的 CAD_* 图层名全在 STANDARD_LAYERS 六层内。
  */
 import { CAD_PRESETS, INITIAL_CAD_MODULES, STANDARD_LAYERS } from '../core/cadCatalog';
-import { CadModuleDefinition, CadModuleId } from '../core/cadTypes';
+import { CadModuleDefinition, CadModuleId, PlanStep } from '../core/cadTypes';
 
 export interface PlanParsed {
   intentSummary?: string;
   steps?: Array<{
+    stepId?: string;
     moduleId: string;
     rationale: string;
+    enabled?: boolean;
     params?: Record<string, unknown>;
   }>;
 }
 
 export interface SanitizedStep {
+  stepId?: string;
   moduleId: CadModuleId;
   rationale: string;
   enabled: boolean;
@@ -29,6 +32,12 @@ export interface SanitizedStep {
 
 /** 模块 id 白名单以冻结目录为准（请求体带来的 moduleCatalog 只用于参数消毒，不扩权）。 */
 const VALID_MODULE_IDS = new Set<string>(INITIAL_CAD_MODULES.map((m) => m.id));
+
+/** 引擎级参数（不在目录 schema 里，但执行引擎认）：高程步的 snap: 0 关网格吸附。 */
+const ENGINE_EXTRA_PARAMS: Record<string, Array<{ key: string; type: 'number' | 'string' }>> = {
+  DRAW_PROCESS_TANK: [{ key: 'snap', type: 'number' }],
+  DRAW_PROCESS_LINE: [{ key: 'snap', type: 'number' }],
+};
 
 export function sanitizeModuleParams(
   moduleId: CadModuleId,
@@ -54,6 +63,17 @@ export function sanitizeModuleParams(
       out[schema.key] = str;
     }
   }
+  // 引擎级参数只在"原本就给了"时透传（不凭空补默认值）
+  for (const extra of ENGINE_EXTRA_PARAMS[moduleId] ?? []) {
+    const raw = rawParams?.[extra.key];
+    if (raw === undefined || raw === null) continue;
+    if (extra.type === 'number') {
+      const parsed = typeof raw === 'number' ? raw : Number(raw);
+      if (Number.isFinite(parsed)) out[extra.key] = parsed;
+    } else if (typeof raw === 'string' && raw.trim()) {
+      out[extra.key] = raw.trim();
+    }
+  }
   return out;
 }
 
@@ -65,13 +85,51 @@ export function sanitizeSteps(
     .filter((s) => VALID_MODULE_IDS.has(s.moduleId))
     .map((s) => {
       const moduleId = s.moduleId as CadModuleId;
-      return {
+      const step: SanitizedStep = {
         moduleId,
         rationale: s.rationale || 'AI 推荐操作模块',
-        enabled: true,
+        enabled: typeof s.enabled === 'boolean' ? s.enabled : true,
         params: sanitizeModuleParams(moduleId, s.params || {}, catalog),
       };
+      // 编辑路径要保住 stepId（改图单按 stepId 追溯对象），创建路径本来就没有
+      if (typeof s.stepId === 'string' && s.stepId.trim()) step.stepId = s.stepId.trim();
+      return step;
     });
+}
+
+/** 请求体带来的当前计划 → 受控 PlanStep[]（编辑器的输入；白名单外的模块/参数一律丢弃）。 */
+export function sanitizeCurrentSteps(raw: unknown): PlanStep[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: PlanStep[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as {
+      stepId?: unknown;
+      moduleId?: unknown;
+      rationale?: unknown;
+      enabled?: unknown;
+      params?: unknown;
+    };
+    if (typeof s.moduleId !== 'string' || !VALID_MODULE_IDS.has(s.moduleId)) continue;
+    const moduleId = s.moduleId as CadModuleId;
+    let stepId = typeof s.stepId === 'string' && s.stepId.trim() ? s.stepId.trim() : `cur_${out.length + 1}`;
+    while (seen.has(stepId)) stepId = `${stepId}_${out.length + 1}`;
+    seen.add(stepId);
+    out.push({
+      stepId,
+      moduleId,
+      rationale: typeof s.rationale === 'string' ? s.rationale : '',
+      enabled: s.enabled !== false,
+      params: sanitizeModuleParams(
+        moduleId,
+        (s.params && typeof s.params === 'object' ? s.params : {}) as Record<string, unknown>,
+        INITIAL_CAD_MODULES
+      ),
+      status: 'pending',
+    });
+  }
+  return out;
 }
 
 /**
