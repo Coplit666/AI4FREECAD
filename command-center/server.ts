@@ -5,8 +5,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import { fileURLToPath } from 'url';
-import { CAD_PRESETS, INITIAL_CAD_MODULES } from './src/core/cadCatalog.ts';
-import { CadModuleDefinition, CadModuleId } from './src/core/cadTypes.ts';
+import { INITIAL_CAD_MODULES } from './src/core/cadCatalog.ts';
+import { CadModuleDefinition } from './src/core/cadTypes.ts';
 import {
   chatJsonResilient,
   LlmError,
@@ -16,6 +16,13 @@ import {
 } from './llmProvider.ts';
 import { load_rules_dir, RuleFileError } from './src/server/ruleLoader.ts';
 import { parseSkeletonWithDiagnosis } from './src/server/skeletonParser.ts';
+import {
+  buildPlanJsonSchema,
+  buildSystemInstruction,
+  sanitizeSteps,
+  type PlanParsed,
+  type SanitizedStep,
+} from './src/server/planPipeline.ts';
 import {
   createInitialDocumentState,
   validatePlanDeterministically,
@@ -35,8 +42,6 @@ const OUT_DIR = path.join(__dirname, 'out');
 /** ir2dxf 编译子进程超时（ms）。 */
 const EXEC_TIMEOUT_MS = 60000;
 
-const VALID_MODULE_IDS = new Set<string>(INITIAL_CAD_MODULES.map((m) => m.id));
-
 /** LLM 塌缩观测（F1）+ 骨架命中观测（G3）：进程生命周期内的规划请求数 / 采样数 /
  *  失败采样数 / 骨架直出命中数 / 骨架未命中原因分布（指导词汇扩展优先级） */
 const llmStats = {
@@ -48,160 +53,7 @@ const llmStats = {
   skeletonMisses: {} as Record<string, number>,
 };
 
-interface PlanParsed {
-  intentSummary?: string;
-  steps?: Array<{
-    moduleId: string;
-    rationale: string;
-    params?: Record<string, unknown>;
-  }>;
-}
-
-export interface SanitizedStep {
-  moduleId: CadModuleId;
-  rationale: string;
-  enabled: boolean;
-  params: Record<string, string | number>;
-}
-
 type PlanAttempt = { intentSummary?: string; steps: SanitizedStep[] };
-
-function sanitizeSteps(
-  parsed: PlanParsed,
-  catalog: CadModuleDefinition[]
-): SanitizedStep[] {
-  return (parsed.steps || [])
-    .filter((s) => VALID_MODULE_IDS.has(s.moduleId))
-    .map((s) => {
-      const moduleId = s.moduleId as CadModuleId;
-      return {
-        moduleId,
-        rationale: s.rationale || 'AI 推荐操作模块',
-        enabled: true,
-        params: sanitizeModuleParams(moduleId, s.params || {}, catalog),
-      };
-    });
-}
-
-function sanitizeModuleParams(
-  moduleId: CadModuleId,
-  rawParams: Record<string, unknown>,
-  catalog: CadModuleDefinition[]
-): Record<string, string | number> {
-  const def = catalog.find((m) => m.id === moduleId) || INITIAL_CAD_MODULES.find((m) => m.id === moduleId);
-  const out: Record<string, string | number> = {};
-  if (!def) return out;
-
-  for (const schema of def.parameters) {
-    const raw = rawParams?.[schema.key];
-    if (schema.type === 'number') {
-      const parsed = typeof raw === 'number' ? raw : Number(raw);
-      out[schema.key] = Number.isFinite(parsed) ? parsed : Number(schema.defaultValue);
-    } else if (schema.type === 'select') {
-      const str = typeof raw === 'string' ? raw : String(schema.defaultValue);
-      const valid = schema.options?.some((o) => o.value === str);
-      out[schema.key] = valid ? str : String(schema.defaultValue);
-    } else {
-      const str = typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : String(schema.defaultValue);
-      out[schema.key] = str;
-    }
-  }
-  return out;
-}
-
-/**
- * 由模块目录动态推导 JSON Schema（新增模块/参数时无需改这里）。
- * 仅约束类型与 moduleId 枚举；具体取值合法性由确定性规则引擎与参数消毒把关。
- */
-function buildPlanJsonSchema(catalog: CadModuleDefinition[]): Record<string, unknown> {
-  const paramProps: Record<string, { type: 'number' | 'string' }> = {};
-  for (const m of catalog) {
-    for (const p of m.parameters) {
-      paramProps[p.key] = { type: p.type === 'number' ? 'number' : 'string' };
-    }
-  }
-  return {
-    type: 'object',
-    properties: {
-      intentSummary: { type: 'string' },
-      steps: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            moduleId: { type: 'string', enum: catalog.map((m) => m.id) },
-            rationale: { type: 'string' },
-            params: {
-              type: 'object',
-              properties: paramProps,
-              additionalProperties: false,
-            },
-          },
-          required: ['moduleId', 'rationale', 'params'],
-          additionalProperties: false,
-        },
-      },
-    },
-    required: ['intentSummary', 'steps'],
-    additionalProperties: false,
-  };
-}
-
-function buildSystemInstruction(
-  catalog: CadModuleDefinition[],
-  docSummary: { hasPlate?: boolean }
-): string {
-  const catalogPrompt = catalog
-    .map((m) => {
-      const paramsDesc = m.parameters
-        .map(
-          (p) =>
-            `  - ${p.key} (${p.type}${p.unit ? `, unit=${p.unit}` : ''}, default=${p.defaultValue}${
-              p.options ? `, options=[${p.options.map((o) => o.value).join('|')}]` : ''
-            }): ${p.description}`
-        )
-        .join('\n');
-      return `Module ${m.id} (${m.name}): ${m.summary}\nParameters:\n${paramsDesc}`;
-    })
-    .join('\n\n');
-
-  // 少样本示例（从首个预设动态生成，与目录保持同步）：小模型对结构化映射高度
-  // 依赖 in-context 模仿——没有示例时 qwen3.5-9b 会把孔阵列/倒圆/标注全映射成
-  // 单一模块。示例要点：特征前必先基板；孔阵列用 ARRAY_MOUNTING_HOLES。
-  const example = CAD_PRESETS[0];
-  const examplePlan = {
-    intentSummary: example.title,
-    steps: example.steps.map((s) => ({
-      moduleId: s.moduleId,
-      rationale: s.rationale,
-      params: s.params,
-    })),
-  };
-
-  return `你是 AI4CAD Command Center 的工程规划调度器。
-你的职责是将用户的自然语言 CAD 设计需求，拆解并映射到下方受控的确定性 CAD 操作模块序列（Execution Plan）。
-重要原则：
-1. 禁止自由发挥坐标绘图，只能选择工具箱中列出的 moduleId 并填充结构化参数。
-2. 真正执行前将经过确定性规则引擎校验（最小壁厚、倒圆极限、图层规范等）。
-3. 如果当前图纸尚未有基板（hasPlate=${Boolean(docSummary.hasPlate)}），且用户需求涉及特征（孔、槽、倒圆、中心线、标注），必须先安排 DRAW_BASE_PLATE。
-4. 图层名称必须以 CAD_ 或 ISO_ 开头（例如 CAD_OUTLINE, CAD_HOLES, CAD_SLOTS, CAD_CENTER, CAD_DIM, CAD_ELEV）。
-5. 使用简洁专业的中文工程语言编写 intentSummary 与每一步的 rationale。
-6. 多个孔用一次 ARRAY_MOUNTING_HOLES（rows×cols+edgeMargin）表达，不要逐个画圆；
-   倒圆用 ADD_CORNER_FILLET；中心线用 ADD_CENTERLINES；外廓尺寸用 ADD_LINEAR_DIMENSION。
-7. 严格模仿下方示例的模块顺序与参数风格。
-8. **不要输出 CREATE_LAYER 步骤、不要发明新图层名**——标准图层（CAD_OUTLINE/CAD_HOLES/
-   CAD_SLOTS/CAD_CENTER/CAD_DIM/CAD_ELEV）在执行时自动创建，参数里的 layer 字段只能取这六个值。
-
-可用 CAD 模块列表：
-${catalogPrompt}
-
-示例（供模仿的完整映射，不要原样照抄需求）：
-需求："${example.prompt}"
-正确计划：
-${JSON.stringify(examplePlan, null, 1)}
-
-输出要求：只输出一个 JSON 对象，结构为 {"intentSummary": string, "steps": [{"moduleId": string, "rationale": string, "params": object}]}，不要输出任何 JSON 以外的内容。`;
-}
 
 /* ---------- ir2dxf 桥接（M-C）：受控 IR → 真实 DXF 产物 ---------- */
 

@@ -11,6 +11,7 @@
  * successorSnapshot 是这条链的唯一读法。
  */
 import { CadDocumentState, CadEntity, CadLayer } from './cadTypes';
+import { describeEntity } from './entityDescribe';
 import { CC_ENGINE_ID } from './digest';
 
 export const CHANGE_SHEET_SCHEMA = 'ai4cad.change-sheet/v1';
@@ -52,26 +53,8 @@ export function entitySignature(e: CadEntity): string {
 }
 
 export function entitySummary(e: CadEntity): string {
-  switch (e.kind) {
-    case 'plate':
-      return `矩形基板 ${e.width}×${e.height} mm · 倒圆 R${e.cornerRadius} mm`;
-    case 'circle':
-      return `Ø${e.diameter} mm @ (${e.cx}, ${e.cy})`;
-    case 'slot':
-      return `腰形槽 ${e.length}×${e.width} mm（${e.orientation === 'horizontal' ? '水平' : '垂直'}）@ (${e.cx}, ${e.cy})`;
-    case 'pocket':
-      return `矩形口袋腔 ${e.width}×${e.height} mm @ 中心 (${e.x + e.width / 2}, ${e.y + e.height / 2})`;
-    case 'centerline':
-      return `中心线 (${e.x1}, ${e.y1}) → (${e.x2}, ${e.y2})`;
-    case 'line':
-      return `管线段 (${e.x1}, ${e.y1}) → (${e.x2}, ${e.y2})`;
-    case 'text':
-      return `文本 "${e.content}" @ (${e.x}, ${e.y})`;
-    case 'arrow':
-      return `三角箭头 ${e.size} @ (${e.x}, ${e.y}) 朝${e.direction}`;
-    case 'dimension':
-      return `外廓标注 ${e.label}（${e.axis === 'horizontal' ? '水平' : '垂直'}）`;
-  }
+  // K0-5：与视口检查器共用唯一真源（图层即语义的领域化措辞）
+  return describeEntity(e);
 }
 
 export interface EntityChange {

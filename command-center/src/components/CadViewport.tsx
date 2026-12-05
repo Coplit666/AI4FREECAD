@@ -1,6 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Eye, EyeOff, Grid, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { CadDocumentState, CadEntity } from '../core/cadTypes';
+import { describeEntity } from '../core/entityDescribe';
+import {
+  documentBounds,
+  fitView,
+  gridPitch,
+  clampZoom,
+} from '../core/viewportMath';
 
 interface CadViewportProps {
   doc: CadDocumentState;
@@ -16,19 +23,22 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const plateKey = useMemo(() => {
-    const plate = doc.entities.find((e) => e.kind === 'plate');
-    return plate && plate.kind === 'plate' ? `${plate.width}x${plate.height}` : 'none';
-  }, [doc.entities]);
+  // K0-1：按全图包络自动取景（九类实体并集），实体集或包络变化即重取景
+  const bounds = useMemo(() => documentBounds(doc.entities), [doc.entities]);
+  const fitKey = useMemo(() => {
+    if (!bounds) return 'empty';
+    const r = (n: number) => Number(n.toFixed(2));
+    return `${doc.entities.length}:${r(bounds.minX)},${r(bounds.minY)},${r(bounds.maxX)},${r(bounds.maxY)}`;
+  }, [doc.entities.length, bounds]);
 
   useEffect(() => {
-    const plate = doc.entities.find((e) => e.kind === 'plate');
-    if (plate && plate.kind === 'plate') {
-      const targetScale = Math.min(540 / (plate.width + 100), 360 / (plate.height + 100));
-      setZoom(Math.max(0.4, Math.min(4, Number(targetScale.toFixed(2)))));
-      setPan({ x: 0, y: 0 });
-    }
-  }, [plateKey]);
+    if (!bounds) return;
+    const fit = fitView(bounds);
+    setZoom(fit.zoom);
+    setPan(fit.pan);
+    // fitKey 已聚合包络信息，只按它触发即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitKey]);
 
   const visibleLayerSet = useMemo(() => {
     const set = new Set<string>();
@@ -59,16 +69,19 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
   const viewWidth = 680 / zoom;
   const viewHeight = 460 / zoom;
   const viewBox = `${-viewWidth / 2 - pan.x} ${-viewHeight / 2 - pan.y} ${viewWidth} ${viewHeight}`;
+  const grid = useMemo(() => gridPitch(zoom), [zoom]);
+  // 原点十字臂长：保持约 10px 屏幕尺寸
+  const cross = 10 / zoom;
 
   const handleFitView = () => {
-    const plate = doc.entities.find((e) => e.kind === 'plate');
-    if (plate && plate.kind === 'plate') {
-      const targetScale = Math.min(540 / (plate.width + 100), 360 / (plate.height + 100));
-      setZoom(Math.max(0.4, Math.min(4, Number(targetScale.toFixed(2)))));
+    if (bounds) {
+      const fit = fitView(bounds);
+      setZoom(fit.zoom);
+      setPan(fit.pan);
     } else {
       setZoom(1.8);
+      setPan({ x: 0, y: 0 });
     }
-    setPan({ x: 0, y: 0 });
   };
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -87,37 +100,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
     }
   };
 
-  const formatEntitySummary = (entity: CadEntity): string => {
-    switch (entity.kind) {
-      case 'plate':
-        return `矩形基板 ${entity.width}×${entity.height} mm · 倒圆 R${entity.cornerRadius} mm`;
-      case 'circle': {
-        const roleLabel =
-          entity.role === 'center_bore'
-            ? '主轴定位孔'
-            : entity.role === 'counterbore_face'
-              ? '沉头孔(沉头面)'
-              : entity.role === 'counterbore_pilot'
-                ? '沉头孔(通孔)'
-                : '安装孔';
-        return `${roleLabel} Ø${entity.diameter} mm @ (${entity.cx}, ${entity.cy})`;
-      }
-      case 'slot':
-        return `腰形槽 ${entity.length}×${entity.width} mm (${entity.orientation === 'horizontal' ? '水平' : '垂直'}) @ (${entity.cx}, ${entity.cy})`;
-      case 'pocket':
-        return `矩形口袋腔 ${entity.width}×${entity.height} mm @ 中心 (${entity.x + entity.width / 2}, ${entity.y + entity.height / 2})`;
-      case 'centerline':
-        return `基准中心线 (${entity.x1}, ${entity.y1}) → (${entity.x2}, ${entity.y2})`;
-      case 'line':
-        return `管线段 (${entity.x1}, ${entity.y1}) → (${entity.x2}, ${entity.y2})`;
-      case 'text':
-        return `文本 "${entity.content}" @ (${entity.x}, ${entity.y})`;
-      case 'arrow':
-        return `三角箭头 ${entity.size} 图形单位 朝${entity.direction === 'up' ? '上' : entity.direction === 'down' ? '下' : entity.direction === 'left' ? '左' : '右'} @ (${entity.x}, ${entity.y})`;
-      case 'dimension':
-        return `外廓标注 ${entity.label} (${entity.axis === 'horizontal' ? '水平' : '垂直'})`;
-    }
-  };
+  const formatEntitySummary = (entity: CadEntity): string => describeEntity(entity);
 
   return (
     <section
@@ -152,7 +135,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
           </button>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(6, Number((z * 1.25).toFixed(2))))}
+            onClick={() => setZoom((z) => clampZoom(z * 1.25))}
             aria-label="放大视口"
             className="p-1.5 text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
           >
@@ -160,7 +143,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
           </button>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.4, Number((z / 1.25).toFixed(2))))}
+            onClick={() => setZoom((z) => clampZoom(z / 1.25))}
             aria-label="缩小视口"
             className="p-1.5 text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
           >
@@ -169,7 +152,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
           <button
             type="button"
             onClick={handleFitView}
-            aria-label="适配零件画幅"
+            aria-label="适配全图"
             className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap inline-flex items-center gap-1.5"
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -215,24 +198,41 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
           onMouseLeave={() => setIsDragging(false)}
         >
           <defs>
-            <pattern id="cad-grid-minor" width="10" height="10" patternUnits="userSpaceOnUse">
-              <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#1e293b" strokeWidth="0.4" />
+            {/* 网格线宽用 1/zoom 补偿：主/次档线在任何缩放下都保持约 0.5/0.8px 屏幕宽度 */}
+            <pattern id="cad-grid-minor" width={grid.minor} height={grid.minor} patternUnits="userSpaceOnUse">
+              <path
+                d={`M ${grid.minor} 0 L 0 0 0 ${grid.minor}`}
+                fill="none"
+                stroke="#1e293b"
+                strokeWidth={0.8 / zoom}
+              />
             </pattern>
-            <pattern id="cad-grid-major" width="50" height="50" patternUnits="userSpaceOnUse">
-              <rect width="50" height="50" fill="url(#cad-grid-minor)" />
-              <path d="M 50 0 L 0 0 0 50" fill="none" stroke="#334155" strokeWidth="0.7" />
+            <pattern id="cad-grid-major" width={grid.pitch} height={grid.pitch} patternUnits="userSpaceOnUse">
+              <rect width={grid.pitch} height={grid.pitch} fill="url(#cad-grid-minor)" />
+              <path
+                d={`M ${grid.pitch} 0 L 0 0 0 ${grid.pitch}`}
+                fill="none"
+                stroke="#334155"
+                strokeWidth={1.2 / zoom}
+              />
             </pattern>
           </defs>
 
           {showGrid && (
-            <rect x="-2000" y="-2000" width="4000" height="4000" fill="url(#cad-grid-major)" />
+            <rect
+              x={-viewWidth / 2 - pan.x}
+              y={-viewHeight / 2 - pan.y}
+              width={viewWidth}
+              height={viewHeight}
+              fill="url(#cad-grid-major)"
+            />
           )}
 
-          {/* World Origin Crosshair (0, 0) */}
-          <g stroke="#475569" strokeWidth="0.7">
-            <line x1="-18" y1="0" x2="18" y2="0" />
-            <line x1="0" y1="-18" x2="0" y2="18" />
-            <circle cx="0" cy="0" r="2.5" fill="none" />
+          {/* World Origin Crosshair (0, 0) —— 臂长随缩放保持屏幕尺寸恒定 */}
+          <g stroke="#475569" strokeWidth={0.8 / zoom}>
+            <line x1={-cross} y1={0} x2={cross} y2={0} />
+            <line x1={0} y1={-cross} x2={0} y2={cross} />
+            <circle cx="0" cy="0" r={cross * 0.18} fill="none" />
           </g>
 
           {/* Render CAD Geometry Entities (SVG Y inverted via scale(1, -1) for Cartesian CAD coords) */}
@@ -256,6 +256,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     fillOpacity="0.45"
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 1.8 : 1.2}
+                    vectorEffect="non-scaling-stroke"
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
@@ -284,6 +285,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       fillOpacity="0.85"
                       stroke={strokeColor}
                       strokeWidth={isSelected ? 1.6 : 1.1}
+                      vectorEffect="non-scaling-stroke"
                     />
                     <line
                       x1={entity.cx - r - 2}
@@ -293,6 +295,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       stroke={strokeColor}
                       strokeOpacity="0.45"
                       strokeWidth="0.5"
+                      vectorEffect="non-scaling-stroke"
                     />
                     <line
                       x1={entity.cx}
@@ -302,6 +305,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       stroke={strokeColor}
                       strokeOpacity="0.45"
                       strokeWidth="0.5"
+                      vectorEffect="non-scaling-stroke"
                     />
                   </g>
                 );
@@ -324,6 +328,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     fillOpacity="0.85"
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 1.6 : 1.1}
+                    vectorEffect="non-scaling-stroke"
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
@@ -347,6 +352,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 1.6 : 1.1}
                     strokeDasharray="4 2"
+                    vectorEffect="non-scaling-stroke"
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
@@ -367,6 +373,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 1.1 : 0.7}
                     strokeDasharray="7 2.5 1.8 2.5"
+                    vectorEffect="non-scaling-stroke"
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
@@ -387,6 +394,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     y2={entity.y2}
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 1.6 : 1.0}
+                    vectorEffect="non-scaling-stroke"
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
@@ -424,6 +432,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     fillOpacity="0.9"
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 1.2 : 0.6}
+                    vectorEffect="non-scaling-stroke"
                     onClick={(ev) => {
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
@@ -442,7 +451,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       y={-entity.y - entity.height / 3}
                       transform="scale(1, -1)"
                       fill={strokeColor}
-                      fontSize={Math.max(entity.height * 0.35, 6)}
+                      fontSize={Math.max(entity.height * 0.35, 8 / zoom)}
                       fontFamily="JetBrains Mono, monospace"
                       onClick={(ev) => {
                         ev.stopPropagation();
@@ -480,17 +489,17 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       }}
                       className="cursor-pointer"
                     >
-                      <line x1={entity.x1} y1={entity.y1 - 2} x2={entity.x1} y2={dimY - 3} stroke={strokeColor} strokeWidth="0.6" />
-                      <line x1={entity.x2} y1={entity.y2 - 2} x2={entity.x2} y2={dimY - 3} stroke={strokeColor} strokeWidth="0.6" />
-                      <line x1={entity.x1} y1={dimY} x2={entity.x2} y2={dimY} stroke={strokeColor} strokeWidth="0.9" />
-                      <circle cx={entity.x1} cy={dimY} r="1.4" fill={strokeColor} />
-                      <circle cx={entity.x2} cy={dimY} r="1.4" fill={strokeColor} />
+                      <line x1={entity.x1} y1={entity.y1 - 2} x2={entity.x1} y2={dimY - 3} stroke={strokeColor} strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
+                      <line x1={entity.x2} y1={entity.y2 - 2} x2={entity.x2} y2={dimY - 3} stroke={strokeColor} strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
+                      <line x1={entity.x1} y1={dimY} x2={entity.x2} y2={dimY} stroke={strokeColor} strokeWidth="0.9" vectorEffect="non-scaling-stroke" />
+                      <circle cx={entity.x1} cy={dimY} r={Math.max(1.4, 1.2 / zoom)} fill={strokeColor} />
+                      <circle cx={entity.x2} cy={dimY} r={Math.max(1.4, 1.2 / zoom)} fill={strokeColor} />
                       <text
                         x={midX}
                         y={-dimY + 9}
                         transform="scale(1, -1)"
                         fill={strokeColor}
-                        fontSize="8"
+                        fontSize={8 / zoom}
                         fontFamily="JetBrains Mono, monospace"
                         textAnchor="middle"
                       >
@@ -510,17 +519,17 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       }}
                       className="cursor-pointer"
                     >
-                      <line x1={entity.x1 + 2} y1={entity.y1} x2={dimX + 3} y2={entity.y1} stroke={strokeColor} strokeWidth="0.6" />
-                      <line x1={entity.x2 + 2} y1={entity.y2} x2={dimX + 3} y2={entity.y2} stroke={strokeColor} strokeWidth="0.6" />
-                      <line x1={dimX} y1={entity.y1} x2={dimX} y2={entity.y2} stroke={strokeColor} strokeWidth="0.9" />
-                      <circle cx={dimX} cy={entity.y1} r="1.4" fill={strokeColor} />
-                      <circle cx={dimX} cy={entity.y2} r="1.4" fill={strokeColor} />
+                      <line x1={entity.x1 + 2} y1={entity.y1} x2={dimX + 3} y2={entity.y1} stroke={strokeColor} strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
+                      <line x1={entity.x2 + 2} y1={entity.y2} x2={dimX + 3} y2={entity.y2} stroke={strokeColor} strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
+                      <line x1={dimX} y1={entity.y1} x2={dimX} y2={entity.y2} stroke={strokeColor} strokeWidth="0.9" vectorEffect="non-scaling-stroke" />
+                      <circle cx={dimX} cy={entity.y1} r={Math.max(1.4, 1.2 / zoom)} fill={strokeColor} />
+                      <circle cx={dimX} cy={entity.y2} r={Math.max(1.4, 1.2 / zoom)} fill={strokeColor} />
                       <text
                         x={dimX + 5}
                         y={-midY + 3}
                         transform="scale(1, -1)"
                         fill={strokeColor}
-                        fontSize="8"
+                        fontSize={8 / zoom}
                         fontFamily="JetBrains Mono, monospace"
                         textAnchor="start"
                       >

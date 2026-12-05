@@ -40,6 +40,11 @@ import {
   validatePlanDeterministically,
 } from './core/deterministicEngine';
 import { canonical_json, content_sha256 } from './core/digest';
+import {
+  PLAN_DIRTY_NOTICE,
+  nextDocAfterPlanEdit,
+  shouldAnnouncePlanDirty,
+} from './core/planEditState';
 import { clearSession, loadSession, saveSession } from './core/persistence';
 
 function buildStepsFromPreset(preset: CadPreset): PlanStep[] {
@@ -116,6 +121,19 @@ export default function App() {
     text: string;
   } | null>(null);
   const [rulesNote, setRulesNote] = useState<string | null>(null);
+  /** K0-2：计划与当前图纸是否脱钩（true = 视口保留上次提交图纸作为改前基线） */
+  const [planDirty, setPlanDirty] = useState<boolean>(false);
+
+  // 计划变动统一入口：只摘执行标记、保留实体（改前基线），横幅只提示一次
+  const markPlanEdited = () => {
+    const wasDirty = planDirty;
+    const executedCount = doc.executedStepIds.length;
+    setPlanDirty(true);
+    setDoc((prev) => nextDocAfterPlanEdit(prev));
+    if (shouldAnnouncePlanDirty(wasDirty, executedCount)) {
+      setExecutionBanner({ tone: 'neutral', text: PLAN_DIRTY_NOTICE });
+    }
+  };
 
   // M-D①：规则登记装载（fail-loud 服务端口径）。持久会话里的规则（含用户手调阈值）
   // 优先于登记装载——手调被装载覆盖是数据丢失。装载失败回退冻结快照并明示，不静默。
@@ -194,6 +212,7 @@ export default function App() {
       const ir = data.ir as { layers: CadLayer[]; entities: CadEntity[] };
       setDoc({ layers: ir.layers, entities: ir.entities, commandLog: [], executedStepIds: [] });
       setSteps([]);
+      setPlanDirty(false);
       const un = (data.report?.unrecognized ?? []) as Array<{ type: string; layer: string; count: number }>;
       const unCount = un.reduce((n: number, u) => n + u.count, 0);
       setIntentSummary(
@@ -225,11 +244,15 @@ export default function App() {
     setAiError(null);
     setIntentSummary(`已载入工程预设「${preset.title}」— 可直接修改模块参数或执行校验。`);
     const nextSteps = buildStepsFromPreset(preset);
+    const hadDrawing = doc.entities.length > 0;
     setSteps(nextSteps);
-    setDoc(createInitialDocumentState());
+    // K0-2：换计划同样保留图纸作为改前基线（改图单要的是真 diff，不是空图对空图）
+    markPlanEdited();
     setExecutionBanner({
       tone: 'neutral',
-      text: `已载入 ${nextSteps.length} 个模块化步骤，画布已清空等待确定性执行。`,
+      text: hadDrawing
+        ? `已载入 ${nextSteps.length} 个模块化步骤；视口仍是上次提交图纸（改前基线），执行后改图单给出真实差异。`
+        : `已载入 ${nextSteps.length} 个模块化步骤，画布为空等待确定性执行。`,
     });
   };
 
@@ -277,11 +300,15 @@ export default function App() {
       );
 
       setIntentSummary(data.intentSummary || '已完成意图拆解与工具匹配。');
+      const hadDrawing = doc.entities.length > 0;
       setSteps(nextSteps);
-      setDoc(createInitialDocumentState());
+      // K0-2：换计划保留图纸作为改前基线（K3 的编辑分支沿用同一口径）
+      markPlanEdited();
       setExecutionBanner({
         tone: 'neutral',
-        text: `AI 已匹配 ${nextSteps.length} 个确定性操作模块，请核查参数并点击执行。`,
+        text: hadDrawing
+          ? `AI 已匹配 ${nextSteps.length} 个确定性操作模块；视口仍是上次提交图纸（改前基线），请核查参数后执行。`
+          : `AI 已匹配 ${nextSteps.length} 个确定性操作模块，请核查参数并点击执行。`,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '网络请求失败';
@@ -297,13 +324,9 @@ export default function App() {
         s.stepId === stepId ? { ...s, params: { ...s.params, [key]: value } } : s
       )
     );
-    // Reset executed state if user modifies an already-executed plan so deterministic re-run stays consistent
-    if (doc.executedStepIds.includes(stepId)) {
-      setDoc(createInitialDocumentState());
-      setExecutionBanner({
-        tone: 'neutral',
-        text: '检测到参数变更，已重置图纸状态。请重新点击「全量确定性执行」刷新几何结果。',
-      });
+    // K0-2：参数变更不再清空图纸——保留上次提交产物作为改前基线（横幅由 markPlanEdited 提示）
+    if (doc.executedStepIds.includes(stepId) || doc.entities.length > 0) {
+      markPlanEdited();
     }
   };
 
@@ -311,9 +334,7 @@ export default function App() {
     setSteps((prev) =>
       prev.map((s) => (s.stepId === stepId ? { ...s, enabled: !s.enabled } : s))
     );
-    if (doc.executedStepIds.includes(stepId)) {
-      setDoc(createInitialDocumentState());
-    }
+    markPlanEdited();
   };
 
   const handleMoveStep = (stepId: string, direction: 'up' | 'down') => {
@@ -327,14 +348,12 @@ export default function App() {
       copy.splice(targetIdx, 0, item);
       return copy;
     });
-    setDoc(createInitialDocumentState());
+    markPlanEdited();
   };
 
   const handleRemoveStep = (stepId: string) => {
     setSteps((prev) => prev.filter((s) => s.stepId !== stepId));
-    if (doc.executedStepIds.includes(stepId)) {
-      setDoc(createInitialDocumentState());
-    }
+    markPlanEdited();
   };
 
   const handleAddModule = (moduleId: CadModuleId) => {
@@ -382,6 +401,7 @@ export default function App() {
     }
 
     setDoc(result.nextDoc);
+    setPlanDirty(false);
     const record: ExecutionAuditRecord = {
       id: `audit_${Date.now()}`,
       timestamp: now,
@@ -415,8 +435,10 @@ export default function App() {
     }
 
     const now = new Date().toISOString();
+    // K0-2：计划脏时从空图重建（避免把新计划第一步叠进保留的旧图）；改前基线 = 屏幕上的旧图，如实入账
+    const baseDoc = planDirty ? createInitialDocumentState() : doc;
     const snapshotBefore = cloneDocumentState(doc);
-    const res = executePlanStep(doc, nextStep, rules, now);
+    const res = executePlanStep(baseDoc, nextStep, rules, now);
 
     if (!res.executed) {
       const blockMsg = res.checks.find((c) => c.severity === 'block')?.message || '参数未通过校验';
@@ -444,6 +466,7 @@ export default function App() {
     }
 
     setDoc(res.nextDoc);
+    setPlanDirty(false);
     setAuditLog((prev) => [
       {
         id: `audit_${Date.now()}`,

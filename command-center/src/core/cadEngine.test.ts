@@ -10,6 +10,7 @@ import {
   validatePlanDeterministically,
 } from './deterministicEngine';
 import { PlanStep, CadLineEntity, CadTextEntity } from './cadTypes';
+import { parseSkeletonPlan } from '../server/skeletonParser';
 
 test('validates and executes chemical wastewater PFD preset deterministically', () => {
   const preset = CAD_PRESETS[0];
@@ -221,7 +222,7 @@ test('hydraulic profile preset executes 23 controlled entities with exact elevat
   const pipes = entities.filter((e) => e.kind === 'line' && e.id.startsWith('pipe_')) as CadLineEntity[];
   assert.deepEqual(
     pipes.map((l) => [l.x1, l.y1, l.x2, l.y2]),
-    [[3000, 4500, 6000, 4350], [12000, 4350, 15000, 4100], [24000, 4100, 27000, 3600]],
+    [[3000, 4500, 6000, 4350], [12000, 4350, 15000, 4100], [21000, 4100, 24000, 3600]],
   );
   const elevTexts = entities.filter((e) => e.kind === 'text' && e.id.startsWith('elevtext_')) as CadTextEntity[];
   assert.deepEqual(elevTexts.map((t) => t.content), ['EL+4.500', 'EL+4.350', 'EL+4.100', 'EL+3.600']);
@@ -323,4 +324,16 @@ test('unregistered process node warns but does not invent a block', () => {
   const exec = executeFullPlan(createInitialDocumentState(), steps, INITIAL_DETERMINISTIC_RULES);
   assert.equal(exec.blockedStepId, null);
   assert.equal(exec.nextDoc.entities.length, 6);
+});
+
+test('K0-3 预设与骨架解析器同构：预设的 (moduleId, params) 序列 = parseSkeletonPlan(preset.prompt)', () => {
+  for (const preset of CAD_PRESETS) {
+    const parsed = parseSkeletonPlan(preset.prompt);
+    assert.ok(parsed, `预设 ${preset.id} 的提示词必须能被骨架解析器直出`);
+    assert.deepStrictEqual(
+      parsed.steps.map((s) => ({ moduleId: s.moduleId, params: s.params })),
+      preset.steps.map((s) => ({ moduleId: s.moduleId, params: s.params })),
+      `预设 ${preset.id} 与解析器输出不同构`
+    );
+  }
 });

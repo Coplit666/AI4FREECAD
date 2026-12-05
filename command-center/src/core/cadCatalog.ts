@@ -480,7 +480,7 @@ export const CAD_PRESETS: CadPreset[] = [
     title: '化工废水处理工艺流程图',
     domain: '环保工艺 · 水处理',
     prompt:
-      '画化工废水处理站工艺流程图：调节池→中和反应池→混凝沉淀池→水解酸化池→接触氧化池→二沉池→排放口，构筑物 6000x4000，标注进水 COD 800 出水 COD ≤ 80。',
+      '画化工废水处理站工艺流程图：调节池→中和反应池→混凝沉淀池→水解酸化池→接触氧化池→二沉池→排放口，构筑物 6000x4000，标注 "进水 COD 800 → 出水 COD ≤ 80"。',
     steps: [
       {
         moduleId: 'DRAW_PROCESS_TANK',
@@ -558,7 +558,7 @@ export const CAD_PRESETS: CadPreset[] = [
         moduleId: 'DRAW_PROCESS_TANK',
         rationale: '⑦排放口：达标排放监测断面。',
         enabled: true,
-        params: { width: 3000, height: 3000, label: '⑦排放口', labelHeight: 300, offsetX: 52500, offsetY: 0, layer: 'CAD_TANK' },
+        params: { width: 6000, height: 4000, label: '⑦排放口', labelHeight: 300, offsetX: 54000, offsetY: 0, layer: 'CAD_TANK' },
       },
       {
         moduleId: 'ADD_TEXT_NOTE',
@@ -626,7 +626,7 @@ export const CAD_PRESETS: CadPreset[] = [
         moduleId: 'DRAW_PROCESS_LINE',
         rationale: '③混凝沉淀池 → ④二沉池 水面跌落线（4.10 → 3.60）。',
         enabled: true,
-        params: { x1: 24000, y1: 4100, x2: 27000, y2: 3600, layer: 'CAD_PIPE', snap: 0 },
+        params: { x1: 21000, y1: 4100, x2: 24000, y2: 3600, layer: 'CAD_PIPE', snap: 0 },
       },
       {
         moduleId: 'DRAW_PROCESS_TANK',
