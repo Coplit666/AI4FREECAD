@@ -413,6 +413,129 @@ test('M-L 圆池标注：target 按名定位到圆池，尺寸标注读作 Ø', 
   assert.equal(d.label, 'Ø12000 mm');
 });
 
+test('M-L 流向箭头：四向几何由管线端点派生，位置取管段中点', () => {
+  const cases = [
+    { x1: 3000, y1: 0, x2: 9000, y2: 0, dir: 'right', tip: [6150, 0] },
+    { x1: 9000, y1: 0, x2: 3000, y2: 0, dir: 'left', tip: [5850, 0] },
+    { x1: 0, y1: 3000, x2: 0, y2: 9000, dir: 'up', tip: [0, 6150] },
+    { x1: 0, y1: 9000, x2: 0, y2: 3000, dir: 'down', tip: [0, 5850] },
+  ];
+  for (const c of cases) {
+    const step = createPlanStepFromModule('DRAW_PROCESS_LINE', 's1', '管线', {
+      x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2, layer: 'CAD_PIPE', arrow: 'mid',
+    });
+    const res = executePlanStep(createInitialDocumentState(), step, INITIAL_DETERMINISTIC_RULES);
+    assert.equal(res.executed, true);
+    const arrow = res.nextDoc.entities.find((e) => e.kind === 'arrow');
+    assert.ok(arrow && arrow.kind === 'arrow');
+    assert.equal(arrow.direction, c.dir);
+    assert.equal(arrow.x, c.tip[0]);
+    assert.equal(arrow.y, c.tip[1]);
+    assert.equal(arrow.size, 300);
+    assert.equal(arrow.layer, 'CAD_PIPE');
+    assert.equal(arrow.sourceStepId, 's1');
+  }
+});
+
+test('M-L 流向箭头门禁：管段过短 block；斜向 warn 且只出管线不出箭头', () => {
+  // 箭头门禁（需 ≥300）与管长门禁（需 ≥500）重叠，单独测箭头门禁时关掉管长规则
+  const rulesNoLine = INITIAL_DETERMINISTIC_RULES.map((r) =>
+    r.id === 'RULE_LINE_GEOMETRY' ? { ...r, enabled: false } : r
+  );
+  const short = createPlanStepFromModule('DRAW_PROCESS_LINE', 's1', '短管', {
+    x1: 0, y1: 0, x2: 200, y2: 0, layer: 'CAD_PIPE', arrow: 'mid',
+  });
+  const v = validatePlanDeterministically([short], rulesNoLine, createInitialDocumentState());
+  assert.equal(v.totalBlocks, 1);
+  assert.ok(v.checksByStep['s1'].some((c) => c.ruleId === 'RULE_FLOW_ARROW_FIT' && c.severity === 'block'));
+
+  const diag = createPlanStepFromModule('DRAW_PROCESS_LINE', 's2', '斜管', {
+    x1: 0, y1: 0, x2: 4000, y2: 3000, layer: 'CAD_PIPE', arrow: 'mid',
+  });
+  const v2 = validatePlanDeterministically([diag], INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+  assert.equal(v2.totalBlocks, 0);
+  assert.ok(
+    v2.checksByStep['s2'].some((c) => c.ruleId === 'RULE_FLOW_ARROW_AXIS' && c.severity === 'warn')
+  );
+  const exec = executeFullPlan(createInitialDocumentState(), [diag], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  assert.equal(exec.nextDoc.entities.filter((e) => e.kind === 'arrow').length, 0);
+  assert.equal(exec.nextDoc.entities.filter((e) => e.kind === 'line').length, 1);
+});
+
+test('M-L 平面布置门禁：三种重叠各一例 block 且零产物；贴边不判违规', () => {
+  const rect = (id: string, x: number, y: number) =>
+    createPlanStepFromModule('DRAW_PROCESS_TANK', id, '池', {
+      width: 6000, height: 4000, label: `池${id}`, labelHeight: 300, offsetX: x, offsetY: y, layer: 'CAD_TANK',
+    });
+  const round = (id: string, x: number, y: number, d: number) =>
+    createPlanStepFromModule('DRAW_ROUND_TANK', id, '圆池', {
+      diameter: d, label: `圆${id}`, labelHeight: 300, offsetX: x, offsetY: y, layer: 'CAD_TANK',
+    });
+  const check = (steps: PlanStep[]) =>
+    validatePlanDeterministically(steps, INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+
+  // rect-rect
+  const rr = check([rect('s1', 0, 0), rect('s2', 4000, 0)]);
+  assert.equal(rr.totalBlocks, 1);
+  assert.equal(rr.stepStatuses['s2'], 'blocked', 'block 必须挂在真实池步上');
+  assert.ok(
+    rr.checksByStep['s2'].some((c) => c.ruleId === 'RULE_LAYOUT_NO_OVERLAP' && c.severity === 'block')
+  );
+  const execRR = executeFullPlan(createInitialDocumentState(), [rect('s1', 0, 0), rect('s2', 4000, 0)], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(execRR.blockedStepId, 's2');
+  assert.equal(execRR.nextDoc.entities.length, 0, '重叠必须零产物');
+
+  // circle-circle
+  assert.equal(check([round('s1', 0, 0, 12000), round('s2', 9000, 0, 12000)]).totalBlocks, 1);
+  // rect-circle
+  assert.equal(check([rect('s1', 0, 0), round('s2', 5000, 0, 8000)]).totalBlocks, 1);
+  // 贴边（恰好相切）不判违规
+  assert.equal(check([rect('s1', 0, 0), rect('s2', 6000, 0)]).totalBlocks, 0);
+});
+
+test('M-L 序列门禁认圆池：圆池参与工艺序列裁决（非法迁移照样 block）', () => {
+  const rect = (id: string, label: string, x: number) =>
+    createPlanStepFromModule('DRAW_PROCESS_TANK', id, label, {
+      width: 6000, height: 4000, label, labelHeight: 300, offsetX: x, offsetY: 0, layer: 'CAD_TANK',
+    });
+  const round = (id: string, label: string, x: number) =>
+    createPlanStepFromModule('DRAW_ROUND_TANK', id, label, {
+      diameter: 6000, label, labelHeight: 300, offsetX: x, offsetY: 0, layer: 'CAD_TANK',
+    });
+
+  // 调节池 → 中和反应池 → 混凝沉淀池 → 圆形二沉池 → 排放口：全部登记，零 block 零告警
+  const ok = validatePlanDeterministically(
+    [
+      rect('s1', '调节池', 0),
+      rect('s2', '中和反应池', 9000),
+      rect('s3', '混凝沉淀池', 18000),
+      round('s4', '二沉池', 27000),
+      rect('s5', '排放口', 36000),
+    ],
+    INITIAL_DETERMINISTIC_RULES,
+    createInitialDocumentState()
+  );
+  assert.equal(ok.totalBlocks, 0);
+  assert.equal(ok.totalWarnings, 0, '圆池必须参与序列裁决，否则会误报"跳池"未登记迁移');
+
+  // 圆形二沉池 → 调节池 是已登记的末端倒流 → block 且零产物
+  const bad = validatePlanDeterministically(
+    [round('s1', '二沉池', 0), rect('s2', '调节池', 9000)],
+    INITIAL_DETERMINISTIC_RULES,
+    createInitialDocumentState()
+  );
+  assert.equal(bad.totalBlocks, 1);
+  assert.equal(bad.stepStatuses['s2'], 'blocked');
+  const exec = executeFullPlan(
+    createInitialDocumentState(),
+    [round('s1', '二沉池', 0), rect('s2', '调节池', 9000)],
+    INITIAL_DETERMINISTIC_RULES
+  );
+  assert.equal(exec.blockedStepId, 's2');
+  assert.equal(exec.nextDoc.entities.length, 0);
+});
+
 test('K5 标注 target 按名称定位到指定构筑物（而非最新池）', () => {
   const tank1 = createPlanStepFromModule('DRAW_PROCESS_TANK', 's1', '①调节池', {
     width: 6000, height: 4000, label: '①调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK',

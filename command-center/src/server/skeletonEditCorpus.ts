@@ -237,10 +237,15 @@ export const SKELETON_EDIT_CORPUS: EditCorpusCase[] = [
     prompt: '把二沉池移到 (63000,0)',
     expect: {
       kind: 'applied',
-      overrides: { step_11: { offsetX: 63000, offsetY: 0 }, step_10: { x2: 60000 }, step_12: { x1: 66000 } },
+      overrides: {
+        step_11: { offsetX: 63000, offsetY: 0 },
+        step_10: { x2: 60000 },
+        // 移到下游池右侧后，⑥→⑦ 变成右→左：主导轴法给出 ⑥左缘 60000 → ⑦右缘 57000（旧公式会给出穿越两池的 66000→51000）
+        step_12: { x1: 60000, x2: 57000 },
+      },
       opKinds: ['relocate', 'relink'],
     },
-    note: '绝对坐标移位（池心口径）+ 重连',
+    note: '绝对坐标移位（池心口径）+ 方向感知重连（右→左链路端点落在相邻池缘）',
   },
   {
     id: 'K1-08',

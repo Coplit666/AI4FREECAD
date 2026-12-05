@@ -38,7 +38,7 @@ export interface SkeletonPlan {
 }
 
 /** 骨架未命中（回退 LLM）的原因枚举——G3 观测埋点用 */
-export type SkeletonMissReason = 'empty-prompt' | 'edit-intent' | 'no-anchor';
+export type SkeletonMissReason = 'empty-prompt' | 'edit-intent' | 'no-anchor' | 'layout-incomplete';
 
 export interface SkeletonParseResult {
   plan: SkeletonPlan | null;
@@ -52,6 +52,9 @@ const NUM = String.raw`\d+(?:\.\d+)?`;
  *  K1：插入意图（"在二沉池后面加一个排放口"/"加一个消毒池"）同样不得被当成池名直出。 */
 const EDIT_INTENT_RE =
   /改成|改为|改名|重命名|(?:修改|调整|变更)[\u4e00-\u9fa5]{0,4}(?:构筑物|尺寸|参数|宽度|高度|管线|标注|图层)|(?:删除|去掉|移除)\s*[\u4e00-\u9fa5]{0,6}(?:构筑物|池|井|口|器|塔|床|管线|管线段|中心线|标注|文本|注释)|(?:加|添加|追加|插入|增设)[^，。；！？\n]{0,24}(?:池|井|口|器|塔|床)/;
+
+/** M-L 流向箭头 opt-in：命中则本句的连接线/显式管线带 arrow='mid'（缺省不出箭头，旧语料字节不变） */
+const ARROW_OPTIN_RE = /流向箭头|带箭头|加箭头/;
 
 function axisOffset(text: string, axis: 'X' | 'Y'): number {
   const m = new RegExp(`${axis}\\s*=?\\s*([+\\-±]?)\\s*(${NUM})`).exec(text);
@@ -182,6 +185,137 @@ export function parseSkeletonPlan(prompt: string): SkeletonPlan | null {
   return parseSkeletonWithDiagnosis(prompt).plan;
 }
 
+/* ---------- M-L 平面布置（序列带坐标）---------- */
+
+/** 布局句式头：命中即走独立 split（extractSequence 会把 (x,y) 当括号修饰剥掉） */
+const LAYOUT_HEAD_RE = /平面布置|布置图/;
+/** 段内坐标（不锚定末尾：段尾允许跟"，带流向箭头。"这类从句） */
+const LAYOUT_COORD_RE = new RegExp(`[（(]\\s*([+\\-]?${NUM})\\s*[,，]\\s*([+\\-]?${NUM})\\s*[)）]`);
+
+interface LayoutItem {
+  name: string;
+  round: boolean;
+  diameter: number | null;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+}
+
+/** 段 = [圆形]名称 [直径 N | 宽x高] (x, y)；缺坐标或名称 → null（fail-closed）。 */
+function parseLayoutSegment(seg: string): LayoutItem | null {
+  const coord = LAYOUT_COORD_RE.exec(seg);
+  if (!coord) return null;
+  const x = Number(coord[1]);
+  const y = Number(coord[2]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const rest = seg.replace(LAYOUT_COORD_RE, ' ').trim();
+  const roundHit = extractRoundTank(rest);
+  const name = roundHit ? roundHit.name : extractTankName(rest);
+  if (!name) return null;
+  const size = extractSizePair(rest);
+  const diameter = roundHit ? (roundHit.diameter ?? 6000) : null;
+  return {
+    name,
+    round: roundHit !== null,
+    diameter,
+    width: roundHit ? diameter! : (size?.w ?? 6000),
+    height: roundHit ? diameter! : (size?.h ?? 4000),
+    x,
+    y,
+  };
+}
+
+function parseLayoutPlan(text: string): SkeletonParseResult {
+  const wantArrow = ARROW_OPTIN_RE.test(text) ? 'mid' : undefined;
+  const body = text.replace(
+    /^(?:请|帮我|画|绘制|设计|生成)?\s*(?:平面布置图|平面布置|布置图)\s*[：:]?\s*/,
+    ''
+  );
+  const segs = body
+    .split(/\s*(?:→|->)\s*/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (segs.length < 2) {
+    return {
+      plan: null,
+      miss: { reason: 'layout-incomplete', detail: '平面布置至少需要 2 个带坐标的构筑物' },
+    };
+  }
+  const items: LayoutItem[] = [];
+  for (const seg of segs) {
+    const item = parseLayoutSegment(seg);
+    if (!item) {
+      return {
+        plan: null,
+        miss: {
+          reason: 'layout-incomplete',
+          detail: `段「${seg}」不是「[圆形]名称 [直径/尺寸] (x, y)」形状`,
+        },
+      };
+    }
+    items.push(item);
+  }
+
+  const steps: SkeletonStep[] = [];
+  items.forEach((it, i) => {
+    if (i > 0) {
+      const prev = items[i - 1];
+      steps.push({
+        moduleId: 'DRAW_PROCESS_LINE',
+        rationale: `${seqNumber(i - 1)}${prev.name} → ${seqNumber(i)}${it.name} 连接管线（平面布置直出）`,
+        enabled: true,
+        params: buildLinkParams(
+          { offsetX: prev.x, offsetY: prev.y, width: prev.width, height: prev.height },
+          { offsetX: it.x, offsetY: it.y, width: it.width, height: it.height },
+          false,
+          wantArrow
+        ),
+      });
+    }
+    const label = `${seqNumber(i)}${it.name}`;
+    steps.push(
+      it.round
+        ? {
+            moduleId: 'DRAW_ROUND_TANK',
+            rationale: `工艺构筑物 ${label}（圆池，平面布置直出）`,
+            enabled: true,
+            params: {
+              diameter: it.diameter!,
+              label,
+              labelHeight: 300,
+              offsetX: it.x,
+              offsetY: it.y,
+              layer: 'CAD_TANK',
+            },
+          }
+        : {
+            moduleId: 'DRAW_PROCESS_TANK',
+            rationale: `工艺构筑物 ${label}（平面布置直出）`,
+            enabled: true,
+            params: {
+              width: it.width,
+              height: it.height,
+              label,
+              labelHeight: 300,
+              offsetX: it.x,
+              offsetY: it.y,
+              layer: 'CAD_TANK',
+            },
+          }
+    );
+  });
+
+  return {
+    plan: {
+      intentSummary: `确定性解析（零 LLM 调用）：平面布置 ${items.length} 个构筑物（${items
+        .map((it, i) => `${seqNumber(i)}${it.name}(${it.x},${it.y})`)
+        .join('→')}）`,
+      steps,
+    },
+  };
+}
+
 export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult {
   const text = prompt.trim();
   if (!text) return { plan: null, miss: { reason: 'empty-prompt' } };
@@ -193,6 +327,9 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     };
   }
 
+  // M-L 平面布置：独立 split（extractSequence 会剥掉 (x,y) 括号修饰），缺坐标即 fail-closed
+  if (LAYOUT_HEAD_RE.test(text)) return parseLayoutPlan(text);
+
   // ---- 槽位抽取（引号段先剥离：注释内容里的 →/尺寸对不参与流程解析）----
   const rawNotes = extractTextNotes(text);
   const workText = text.replace(/[''\"][^''\"]{1,40}?[''\"]/g, '，');
@@ -200,6 +337,7 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   const size = extractSizePair(workText);
   const singleName = sequence ? null : extractTankName(workText);
   const roundSingle = sequence ? null : extractRoundTank(workText);
+  const wantArrow = ARROW_OPTIN_RE.test(text) ? 'mid' : undefined;
   const explicitPipes = extractPipes(text);
   const elevMark = extractElevationMark(text);
 
@@ -261,7 +399,7 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
           rationale: `${seqNumber(i - 1)}${segs[i - 1].name} → ${seqNumber(i)}${cur.name} 连接管线（${isProfile ? '水面跌落线' : '流程序列'}直出）`,
           enabled: true,
           // 共享连接构造器（planLinks.buildLinkParams）：创建路径与编辑路径同一公式
-          params: buildLinkParams(segs[i - 1].geom, cur.geom, isProfile),
+          params: buildLinkParams(segs[i - 1].geom, cur.geom, isProfile, wantArrow),
         });
       }
       const label = `${seqNumber(i)}${cur.name}`;
@@ -351,7 +489,14 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
       moduleId: 'DRAW_PROCESS_LINE',
       rationale: `工艺管线段 (${p.x1}, ${p.y1}) → (${p.x2}, ${p.y2})（确定性解析）`,
       enabled: true,
-      params: { x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2, layer: 'CAD_PIPE' },
+      params: {
+        x1: p.x1,
+        y1: p.y1,
+        x2: p.x2,
+        y2: p.y2,
+        layer: 'CAD_PIPE',
+        ...(wantArrow ? { arrow: wantArrow } : {}),
+      },
     });
     parts.push(`管线 (${p.x1},${p.y1})→(${p.x2},${p.y2})`);
   }

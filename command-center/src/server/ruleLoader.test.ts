@@ -16,6 +16,7 @@ import {
 import { INITIAL_CAD_MODULES, INITIAL_DETERMINISTIC_RULES } from '../core/cadCatalog';
 import { createInitialDocumentState, validatePlanDeterministically, validateStepAgainstContext } from '../core/deterministicEngine';
 import { processSequenceFullyRegistered, processSequenceLegal, waterQualityVocabularyOk } from '../core/domainRules';
+import { noOverlapOfPlan } from '../core/layoutRules';
 
 const RULES_DIR = path.resolve(import.meta.dirname, '..', '..', 'rules');
 
@@ -75,8 +76,8 @@ test('rule_files / load_rules_dir: 目录口径与树指纹', () => {
 
   const loaded = load_rules_dir(RULES_DIR);
   assert.equal(loaded.files.length, 1);
-  assert.equal(loaded.yamlRules.length, 10);
-  assert.equal(loaded.rules.length, 10);
+  assert.equal(loaded.yamlRules.length, 11);
+  assert.equal(loaded.rules.length, 11);
   assert.match(loaded.treeDigest, /^[0-9a-f]{16}$/);
   assert.match(loaded.contentDigest, /^[0-9a-f]{64}$/);
 
@@ -104,7 +105,7 @@ test('兑现判据：文件头部声明数 = 实际条数', () => {
   const text = fs.readFileSync(path.join(RULES_DIR, 'wastewater-process.yaml'), 'utf8');
   const declared = declared_compiled(text);
   assert.ok(declared !== null, '头部缺 条文 N → 编译 M 兑现声明');
-  assert.equal(declared, 10);
+  assert.equal(declared, 11);
 });
 
 test('severity 映射：ERROR→block，WARNING→warn（明示降级）', () => {
@@ -306,6 +307,44 @@ test('口径互证：圆池直径上限（ENV.TANK.002）双评估器同裁决',
 
   for (const d of [6000, 12000, 100000, 100001]) {
     assert.equal(engineVerdict(d), yamlVerdict(d), `圆池直径 ${d} 双评估器裁决不一致`);
+  }
+});
+
+test('口径互证：构筑物不重叠（ENV.LAYOUT.001）双评估器同裁决', () => {
+  const loaded = load_rules_dir(RULES_DIR);
+  const { y, rule } = yamlChecks(loaded, 'RULE_LAYOUT_NO_OVERLAP');
+
+  const plan = (a: [number, number], b: [number, number]) =>
+    [
+      {
+        stepId: 's1', moduleId: 'DRAW_PROCESS_TANK' as const, rationale: '', enabled: true,
+        params: { width: 6000, height: 4000, label: '调节池', labelHeight: 300, offsetX: a[0], offsetY: a[1], layer: 'CAD_TANK' },
+        status: 'pending' as const,
+      },
+      {
+        stepId: 's2', moduleId: 'DRAW_PROCESS_TANK' as const, rationale: '', enabled: true,
+        params: { width: 6000, height: 4000, label: '二沉池', labelHeight: 300, offsetX: b[0], offsetY: b[1], layer: 'CAD_TANK' },
+        status: 'pending' as const,
+      },
+    ];
+
+  const engineVerdict = (steps: ReturnType<typeof plan>) => {
+    const res = validatePlanDeterministically(steps, [rule], createInitialDocumentState());
+    return Object.values(res.checksByStep)
+      .flat()
+      .some((c) => c.ruleId === 'RULE_LAYOUT_NO_OVERLAP' && c.severity === 'block');
+  };
+  const yamlVerdict = (steps: ReturnType<typeof plan>) =>
+    y.checks.some((c) => !evaluate_expr(c, { noOverlap: noOverlapOfPlan(steps) ? 1 : 0 }));
+
+  // 15000 间距不重叠；4000 重叠；6000 恰好贴边（不算违规）
+  for (const [a, b] of [
+    [[0, 0], [15000, 0]],
+    [[0, 0], [4000, 0]],
+    [[0, 0], [6000, 0]],
+  ] as Array<[[number, number], [number, number]]>) {
+    const steps = plan(a, b);
+    assert.equal(engineVerdict(steps), yamlVerdict(steps), `池心 ${a} / ${b} 双评估器裁决不一致`);
   }
 });
 

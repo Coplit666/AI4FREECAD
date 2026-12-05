@@ -182,6 +182,8 @@ async function startServer() {
 
   app.post('/api/plan', async (req, res) => {
     llmStats.requests++;
+    /** 确定性骨架未命中原因（回退 LLM 失败时也要让前端看见，否则用户只看到"LLM 不可达"） */
+    let skeletonMiss: string | undefined;
     try {
       const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
       if (!prompt) {
@@ -202,7 +204,7 @@ async function startServer() {
         });
         return;
       }
-      const skeletonMiss = skeletonResult.miss?.reason ?? 'unknown';
+      skeletonMiss = skeletonResult.miss?.reason ?? 'unknown';
       llmStats.skeletonMisses[skeletonMiss] = (llmStats.skeletonMisses[skeletonMiss] ?? 0) + 1;
 
       // K2 确定性编辑（编辑 = 改计划，不改图）：识别受控编辑句式 → 新计划；
@@ -247,6 +249,7 @@ async function startServer() {
           error:
             '未配置 LLM 后端：请在 .env.local 设置 LLM_BASE_URL（本地 LM Studio 为 http://localhost:1234/v1）、LLM_API_KEY 与 LLM_MODEL。' +
             '预设方案与手动模块编排不受影响，可直接使用。',
+          skeletonMiss,
         });
         return;
       }
@@ -364,7 +367,8 @@ async function startServer() {
     } catch (err: unknown) {
       const { status, message } = llmErrorMessage(err);
       console.error('[AI4CAD /api/plan error]', err);
-      res.status(status).json({ error: message });
+      // 骨架未命中原因随错误体回传：LLM 不可达时用户也要看见"确定性解析为什么没接"
+      res.status(status).json({ error: message, ...(skeletonMiss ? { skeletonMiss } : {}) });
     }
   });
 

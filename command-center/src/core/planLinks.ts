@@ -100,27 +100,48 @@ export function tankGeomOf(step: PlanStep): TankGeom {
   };
 }
 
-/** 边到边连接公式：前一池右缘中点 → 后一池左缘中点。 */
+/**
+ * 边到边连接公式（**主导轴法**，M-L 平面布置）：
+ *  - |dx| >= |dy|（含平局）：前池左/右缘中点 → 后池右/左缘中点；
+ *  - |dy| > |dx|：前池上/下缘中点 → 后池下/上缘中点。
+ * PFD（dy=0）与高程图（dy=-150，主导轴仍为 X）逐字节复现历史值；
+ * 圆池归一为外接方框后，边界点正好是 圆心 ± 半径。
+ * 两池圆心重合时退化为一条反向管线，由重叠门禁/管长门禁拦截（不产生 NaN）。
+ */
 export function linkEndpoints(
   from: TankGeom,
   to: TankGeom
 ): { x1: number; y1: number; x2: number; y2: number } {
+  const dx = to.offsetX - from.offsetX;
+  const dy = to.offsetY - from.offsetY;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    const s = dx >= 0 ? 1 : -1;
+    return {
+      x1: from.offsetX + (s * from.width) / 2,
+      y1: from.offsetY,
+      x2: to.offsetX - (s * to.width) / 2,
+      y2: to.offsetY,
+    };
+  }
+  const s = dy >= 0 ? 1 : -1;
   return {
-    x1: from.offsetX + from.width / 2,
-    y1: from.offsetY,
-    x2: to.offsetX - to.width / 2,
-    y2: to.offsetY,
+    x1: from.offsetX,
+    y1: from.offsetY + (s * from.height) / 2,
+    x2: to.offsetX,
+    y2: to.offsetY - (s * to.height) / 2,
   };
 }
 
 /**
  * 相邻构筑物连接管线的参数——创建路径（skeletonParser）与编辑路径（skeletonEditor）共用。
- * 键序与历史输出逐字节一致（x1,y1,x2,y2,layer[,snap]），语料 runner 钉着。
+ * 键序与历史输出逐字节一致（x1,y1,x2,y2,layer[,snap][,arrow]），语料 runner 钉着；
+ * arrow 只在显式给出时出现（M-L 流向箭头 opt-in），旧语料字节不变。
  */
 export function buildLinkParams(
   from: TankGeom,
   to: TankGeom,
-  profile = false
+  profile = false,
+  arrow?: string
 ): Record<string, string | number> {
   const e = linkEndpoints(from, to);
   return {
@@ -130,6 +151,7 @@ export function buildLinkParams(
     y2: e.y2,
     layer: 'CAD_PIPE',
     ...(profile ? { snap: 0 } : {}),
+    ...(arrow ? { arrow } : {}),
   };
 }
 

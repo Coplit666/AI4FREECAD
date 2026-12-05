@@ -41,9 +41,25 @@ const tank = (
   params: { width, height, label, labelHeight, offsetX, offsetY, layer, ...(snap === undefined ? {} : { snap }) },
 });
 
-const pline = (x1: number, y1: number, x2: number, y2: number, layer = 'CAD_PIPE', snap?: number): SkeletonStepSpec => ({
+const pline = (
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  layer = 'CAD_PIPE',
+  snap?: number,
+  arrow?: string
+): SkeletonStepSpec => ({
   moduleId: 'DRAW_PROCESS_LINE',
-  params: { x1, y1, x2, y2, layer, ...(snap === undefined ? {} : { snap }) },
+  params: {
+    x1,
+    y1,
+    x2,
+    y2,
+    layer,
+    ...(snap === undefined ? {} : { snap }),
+    ...(arrow === undefined ? {} : { arrow }),
+  },
 });
 
 /** 圆池（M-L）：直径口径 */
@@ -292,6 +308,88 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     note: '负例：圆形 后无构筑物词尾 → 无锚点，fail-closed 回退 LLM',
   },
 
+  // ===== A 桶：流向箭头（M-L，管线参数派生，opt-in）=====
+  {
+    id: 'A-01',
+    category: 'combo',
+    prompt: '调节池→中和反应池→二沉池，带流向箭头。',
+    expect: [
+      tank('①调节池', 0),
+      pline(3000, 0, 6000, 0, 'CAD_PIPE', undefined, 'mid'),
+      tank('②中和反应池', 9000),
+      pline(12000, 0, 15000, 0, 'CAD_PIPE', undefined, 'mid'),
+      tank('③二沉池', 18000),
+    ],
+    note: '流向箭头 opt-in：每条连接线带 arrow=mid（方向/位置由引擎按端点派生）',
+  },
+  {
+    id: 'A-02',
+    category: 'variant',
+    prompt: '管线从 (3000,0) 到 (9000,0)，带流向箭头。',
+    expect: [pline(3000, 0, 9000, 0, 'CAD_PIPE', undefined, 'mid')],
+    note: '显式管线 + 箭头 opt-in',
+  },
+  {
+    id: 'A-03',
+    category: 'variant',
+    prompt: '调节池→二沉池。',
+    expect: [tank('①调节池', 0), pline(3000, 0, 6000, 0), tank('②二沉池', 9000)],
+    note: '无 opt-in → params 不含 arrow 键（旧输出逐字节不变的判据）',
+  },
+
+  // ===== L 桶：平面布置（M-L，序列带坐标 + 主导轴连接）=====
+  {
+    id: 'L-01',
+    category: 'combo',
+    prompt: '平面布置：调节池 (0,0) → 中和反应池 (15000,0) → 混凝沉淀池 (30000,0) → 圆形二沉池 直径 12000 (30000,12000)。',
+    expect: [
+      tank('①调节池', 0, 0),
+      pline(3000, 0, 12000, 0),
+      tank('②中和反应池', 15000, 0),
+      pline(18000, 0, 27000, 0),
+      tank('③混凝沉淀池', 30000, 0),
+      pline(30000, 2000, 30000, 6000),
+      roundTank('④二沉池', 12000, 30000, 12000),
+    ],
+    note: '平面布置招牌句式：池按坐标落位 + 主导轴连接（横/竖），圆池按直径归一几何',
+  },
+  {
+    id: 'L-02',
+    category: 'negative',
+    prompt: '平面布置：调节池 (0,0) → 中和反应池。',
+    expect: null,
+    note: '缺坐标 → fail-closed（layout-incomplete），绝不退化成等距 PFD',
+  },
+  {
+    id: 'L-03',
+    category: 'variant',
+    prompt: '平面布置：调节池 (0,0) → 圆形二沉池 直径 12m (15000,0)。',
+    expect: [
+      tank('①调节池', 0, 0),
+      pline(3000, 0, 9000, 0),
+      roundTank('②二沉池', 12000, 15000, 0),
+    ],
+    note: '圆池直径米单位 ×1000；连接线端点落在圆池边界（圆心 − 半径）',
+  },
+  {
+    id: 'L-04',
+    category: 'variant',
+    prompt: '平面布置：调节池 (0,0) → 中和反应池 (15000,0)，带流向箭头。',
+    expect: [
+      tank('①调节池', 0, 0),
+      pline(3000, 0, 12000, 0, 'CAD_PIPE', undefined, 'mid'),
+      tank('②中和反应池', 15000, 0),
+    ],
+    note: '平面布置 + 流向箭头 opt-in（段尾从句不影响坐标解析）',
+  },
+  {
+    id: 'L-05',
+    category: 'negative',
+    prompt: '平面布置图。',
+    expect: null,
+    note: '只有句式头、段数 < 2 → fail-closed',
+  },
+
   // ===== J3 桶：高程图（M-J，标高符号 ▽/EL 序列/米级映射）=====
   {
     id: 'J3-01',
@@ -370,6 +468,7 @@ export const SKELETON_EDIT_TEMPLATES: Array<{ label: string; prompt: (tank: stri
 export const SKELETON_MISS_HINTS: Record<string, string> = {
   'empty-prompt': '提示为空',
   'edit-intent': '该编辑句式不在受控清单',
+  'layout-incomplete': '平面布置句式不完整——每段都须是「[圆形]名称 [直径/尺寸] (x, y)」且至少 2 段',
   'no-anchor': '未识别到工艺锚点——可用句式：构筑物序列（A→B→C）、单构筑物（8000x5000 的调节池）、管线（从 (x,y) 到 (x,y)）、引号注释文本',
   unknown: '提示句式超出骨架词汇',
 };

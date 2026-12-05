@@ -1,6 +1,12 @@
 import { INITIAL_CAD_MODULES } from './cadCatalog';
 import { validateProcessSequence, validateWaterQualityText } from './domainRules';
+import { validateLayoutNoOverlap } from './layoutRules';
 import { stripSeqNumber } from './planLinks';
+
+/** M-L 流向箭头尺寸（底边 = 高 = 300；▽ 标高符号是 200，两者口径不同，见 README） */
+const FLOW_ARROW_SIZE = 300;
+/** 轴对齐判据容差（与 planLinks 同口径） */
+const AXIS_EPS = 1e-6;
 import {
   CadDocumentState,
   CadEntity,
@@ -388,6 +394,29 @@ export function validateStepAgainstContext(
           message: `管段长度 ${length.toFixed(0)} 图形单位低于最小图示长度 ${lineThreshold}（过短管线总图不可读）。`,
         });
       }
+
+      // M-L 流向箭头门禁（引擎合成规则 id，先例 RULE_ANNOTATION_TARGET；不登记 YAML）
+      if (String(step.params.arrow ?? 'none') === 'mid') {
+        if (length < FLOW_ARROW_SIZE) {
+          results.push({
+            stepId: step.stepId,
+            ruleId: 'RULE_FLOW_ARROW_FIT',
+            ruleName: '流向箭头尺寸适配',
+            severity: 'block',
+            field: 'arrow',
+            message: `管段长度 ${length.toFixed(0)} 图形单位放不下流向箭头（需 ≥ ${FLOW_ARROW_SIZE}）。`,
+          });
+        } else if (Math.abs(x2 - x1) > AXIS_EPS && Math.abs(y2 - y1) > AXIS_EPS) {
+          results.push({
+            stepId: step.stepId,
+            ruleId: 'RULE_FLOW_ARROW_AXIS',
+            ruleName: '流向箭头轴向约束',
+            severity: 'warn',
+            field: 'arrow',
+            message: '斜向管线不生成流向箭头（DXF 装载只认四向等腰三角）；管线照常出图。',
+          });
+        }
+      }
     }
   }
 
@@ -528,10 +557,11 @@ export function validatePlanDeterministically(
     totalWarnings += results.filter((r) => r.severity === 'warn').length;
   }
 
-  // 计划级附加门禁：工艺序列合法性（M-J）+ 标注目标可解性（K5）
+  // 计划级附加门禁：工艺序列合法性（M-J）+ 标注目标可解性（K5）+ 构筑物不重叠（M-L）
   const planLevelResults = [
     ...validateProcessSequence(steps, rules),
     ...validateAnnotationTargets(steps, rules),
+    ...validateLayoutNoOverlap(steps, rules),
   ];
   for (const result of planLevelResults) {
     checksByStep[result.stepId] = [...(checksByStep[result.stepId] ?? []), result];
@@ -710,6 +740,40 @@ export function executePlanStep(
     });
     lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_LINE" "${x1},${y1}" "${x2},${y2}" "")`;
     summary = `生成工艺管线段 (${x1}, ${y1}) → (${x2}, ${y2})`;
+
+    // M-L 流向箭头：方向由管线端点派生、位置取管段中点；仅轴对齐生成（斜向由门禁 warn 拦截）
+    if (String(step.params.arrow ?? 'none') === 'mid') {
+      const horizontal = Math.abs(y2 - y1) <= AXIS_EPS;
+      const vertical = Math.abs(x2 - x1) <= AXIS_EPS;
+      if (horizontal || vertical) {
+        const direction = horizontal ? (x2 >= x1 ? 'right' : 'left') : (y2 >= y1 ? 'up' : 'down');
+        const ux = horizontal ? (x2 >= x1 ? 1 : -1) : 0;
+        const uy = vertical ? (y2 >= y1 ? 1 : -1) : 0;
+        // 尖端在中点前方 size/2，三角自尖端反向延伸 size（与 ir2dxf arrow_points 同口径）
+        const tipX = (x1 + x2) / 2 + (ux * FLOW_ARROW_SIZE) / 2;
+        const tipY = (y1 + y2) / 2 + (uy * FLOW_ARROW_SIZE) / 2;
+        nextDoc.entities.push({
+          id: `pipearrow_${step.stepId}`,
+          kind: 'arrow',
+          layer,
+          x: tipX,
+          y: tipY,
+          size: FLOW_ARROW_SIZE,
+          direction,
+          sourceStepId: step.stepId,
+        });
+        const baseX = tipX - ux * FLOW_ARROW_SIZE;
+        const baseY = tipY - uy * FLOW_ARROW_SIZE;
+        const p1 = horizontal
+          ? `${baseX},${baseY + FLOW_ARROW_SIZE / 2}`
+          : `${baseX + FLOW_ARROW_SIZE / 2},${baseY}`;
+        const p2 = horizontal
+          ? `${baseX},${baseY - FLOW_ARROW_SIZE / 2}`
+          : `${baseX - FLOW_ARROW_SIZE / 2},${baseY}`;
+        lispCommand += ` (command "_-LAYER" "_S" "${layer}" "" "_PLINE" "${tipX},${tipY}" "${p1}" "${p2}" "_C" "")`;
+        summary += ` + 流向箭头（${direction}）`;
+      }
+    }
   }
 
   if (step.moduleId === 'ADD_TEXT_NOTE') {

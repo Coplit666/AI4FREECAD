@@ -260,6 +260,17 @@ export const INITIAL_CAD_MODULES: CadModuleDefinition[] = [
         defaultValue: 'CAD_PIPE',
         description: '管线所在标准图层。',
       },
+      {
+        key: 'arrow',
+        label: '流向箭头',
+        type: 'select',
+        options: [
+          { label: '无', value: 'none' },
+          { label: '管段中点', value: 'mid' },
+        ],
+        defaultValue: 'none',
+        description: '流向箭头（方向由管线端点派生、尺寸 300）；仅轴对齐管线生成，斜向管线告警不出箭头。',
+      },
     ],
   },
   {
@@ -569,6 +580,15 @@ export const INITIAL_DETERMINISTIC_RULES: DeterministicRule[] = [
     thresholdStep: 5000,
     source: 'Command Center 默认门禁（人工登记，10 万图形单位 = 100m 幅面）',
   },
+  {
+    id: 'RULE_LAYOUT_NO_OVERLAP',
+    name: '构筑物不重叠',
+    description: '平面布置中任意两个构筑物的包络不得相交（不允许叠放）。',
+    category: '工艺约束',
+    enabled: true,
+    severity: 'block',
+    source: 'Command Center 默认门禁（人工登记；v1 只判构筑物两两不相交，不查管线穿池）',
+  },
 ];
 
 export const CAD_PRESETS: CadPreset[] = [
@@ -736,6 +756,69 @@ export const CAD_PRESETS: CadPreset[] = [
         rationale: '④二沉池 水面标高 EL+3.600。',
         enabled: true,
         params: { value: 3.6, x: 27000, layer: 'CAD_ELEV' },
+      },
+    ],
+  },
+  {
+    id: 'chemical-wastewater-site-layout',
+    title: '化工废水处理站平面布置图',
+    domain: '环保工艺 · 水处理',
+    prompt:
+      '平面布置：调节池 (0,0) → 中和反应池 (15000,0) → 混凝沉淀池 (30000,0) → 圆形二沉池 直径 12000 (30000,12000) → 排放口 (45000,12000)，带流向箭头。',
+    steps: [
+      {
+        moduleId: 'DRAW_PROCESS_TANK',
+        rationale: '①调节池：平面布置 (0,0)。',
+        enabled: true,
+        params: { width: 6000, height: 4000, label: '①调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK' },
+      },
+      {
+        moduleId: 'DRAW_PROCESS_LINE',
+        rationale: '①调节池 → ②中和反应池 连接管线。',
+        enabled: true,
+        params: { x1: 3000, y1: 0, x2: 12000, y2: 0, layer: 'CAD_PIPE', arrow: 'mid' },
+      },
+      {
+        moduleId: 'DRAW_PROCESS_TANK',
+        rationale: '②中和反应池：平面布置 (15000,0)。',
+        enabled: true,
+        params: { width: 6000, height: 4000, label: '②中和反应池', labelHeight: 300, offsetX: 15000, offsetY: 0, layer: 'CAD_TANK' },
+      },
+      {
+        moduleId: 'DRAW_PROCESS_LINE',
+        rationale: '②中和反应池 → ③混凝沉淀池 连接管线。',
+        enabled: true,
+        params: { x1: 18000, y1: 0, x2: 27000, y2: 0, layer: 'CAD_PIPE', arrow: 'mid' },
+      },
+      {
+        moduleId: 'DRAW_PROCESS_TANK',
+        rationale: '③混凝沉淀池：平面布置 (30000,0)。',
+        enabled: true,
+        params: { width: 6000, height: 4000, label: '③混凝沉淀池', labelHeight: 300, offsetX: 30000, offsetY: 0, layer: 'CAD_TANK' },
+      },
+      {
+        moduleId: 'DRAW_PROCESS_LINE',
+        rationale: '③混凝沉淀池 → ④二沉池 竖向连接管线。',
+        enabled: true,
+        params: { x1: 30000, y1: 2000, x2: 30000, y2: 6000, layer: 'CAD_PIPE', arrow: 'mid' },
+      },
+      {
+        moduleId: 'DRAW_ROUND_TANK',
+        rationale: '④二沉池：圆池 Ø12000，平面布置 (30000,12000)。',
+        enabled: true,
+        params: { diameter: 12000, label: '④二沉池', labelHeight: 300, offsetX: 30000, offsetY: 12000, layer: 'CAD_TANK' },
+      },
+      {
+        moduleId: 'DRAW_PROCESS_LINE',
+        rationale: '④二沉池 → ⑤排放口 连接管线。',
+        enabled: true,
+        params: { x1: 36000, y1: 12000, x2: 42000, y2: 12000, layer: 'CAD_PIPE', arrow: 'mid' },
+      },
+      {
+        moduleId: 'DRAW_PROCESS_TANK',
+        rationale: '⑤排放口：平面布置 (45000,12000)。',
+        enabled: true,
+        params: { width: 6000, height: 4000, label: '⑤排放口', labelHeight: 300, offsetX: 45000, offsetY: 12000, layer: 'CAD_TANK' },
       },
     ],
   },

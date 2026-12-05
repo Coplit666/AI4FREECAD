@@ -1,4 +1,5 @@
 import { DeterministicRule, PlanStep, RuleCheckResult } from './cadTypes';
+import { isTankStep } from './planLinks';
 
 export interface WaterQualityIndicator {
   code: string;
@@ -213,7 +214,8 @@ export function validateProcessSequence(steps: PlanStep[], rules: DeterministicR
   const blockRule = rules.find((r) => r.id === 'RULE_PROCESS_SEQUENCE');
   const reviewRule = rules.find((r) => r.id === 'RULE_PROCESS_SEQUENCE_REVIEW');
   if (!blockRule?.enabled && !reviewRule?.enabled) return [];
-  const tanks = steps.filter((s) => s.enabled && s.moduleId === 'DRAW_PROCESS_TANK');
+  // 圆池（M-L）同样是构筑物：漏掉它会让序列门禁既漏判非法迁移、又误报"跳池"未登记迁移
+  const tanks = steps.filter((s) => s.enabled && isTankStep(s));
   if (tanks.length < 2) return [];
   const labels = tanks.map((s) => String(s.params.label ?? '').trim());
   const nodes = labels.map(processNodeOf);

@@ -366,13 +366,20 @@ function tankStep(
   };
 }
 
-function lineStep(stepId: string, from: TankGeom, to: TankGeom, profile: boolean, rationale: string): PlanStep {
+function lineStep(
+  stepId: string,
+  from: TankGeom,
+  to: TankGeom,
+  profile: boolean,
+  rationale: string,
+  arrow?: string
+): PlanStep {
   return {
     stepId,
     moduleId: 'DRAW_PROCESS_LINE',
     rationale,
     enabled: true,
-    params: buildLinkParams(from, to, profile),
+    params: buildLinkParams(from, to, profile, arrow),
     status: 'pending',
   };
 }
@@ -554,13 +561,17 @@ function applyDelete(ctx: EditContext, node: TankNode): void {
   const inserted: PlanStep[] = [];
   if (prevLink && nextLink && insertAt >= 0) {
     const id = newStepId(ctx, 'link');
+    // 补连管线继承被删连接线的流向箭头设置
+    const prevLine = ctx.steps.find((s) => s.stepId === prevLink.lineStepIds[0]);
+    const inheritArrow = typeof prevLine?.params.arrow === 'string' ? prevLine.params.arrow : undefined;
     inserted.push(
       lineStep(
         id,
         prevLink.from.geom,
         nextLink.to.geom,
         profile,
-        `${prevLink.from.name} → ${nextLink.to.name} 连接管线（删除 ${node.name} 后补连）`
+        `${prevLink.from.name} → ${nextLink.to.name} 连接管线（删除 ${node.name} 后补连）`,
+        inheritArrow
       )
     );
     ctx.changed.add(id);
@@ -656,8 +667,10 @@ function applyInsert(
       )
     : -1;
 
-  // 原连接线（anchor→next）复用为 anchor→新池；新池→next 另起一条
+  // 原连接线（anchor→next）复用为 anchor→新池；新池→next 另起一条；流向箭头设置继承原连接线
   const reusedLinkId = nextLink?.lineStepIds[0];
+  const reusedStep = reusedLinkId ? ctx.steps.find((s) => s.stepId === reusedLinkId) : undefined;
+  const inheritArrow = typeof reusedStep?.params.arrow === 'string' ? reusedStep.params.arrow : undefined;
   const head: PlanStep[] = [];
   if (anchor) {
     head.push(
@@ -666,7 +679,8 @@ function applyInsert(
         anchorGeom,
         newGeom,
         profile,
-        `${anchor.name} → ${spec.name} 连接管线（插入直出）`
+        `${anchor.name} → ${spec.name} 连接管线（插入直出）`,
+        inheritArrow
       )
     );
   }
@@ -679,7 +693,8 @@ function applyInsert(
         newGeom,
         nextGeom,
         profile,
-        `${spec.name} → ${nextLink.to.name} 连接管线（插入直出）`
+        `${spec.name} → ${nextLink.to.name} 连接管线（插入直出）`,
+        inheritArrow
       )
     );
   }

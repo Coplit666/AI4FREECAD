@@ -25,7 +25,7 @@
 #   构筑物包络阈值按总图常用幅面折算（10 万图形单位 = 100m）。
 # ============================================================================
 
-# 条文 10 → 编译 10
+# 条文 11 → 编译 11
 
 rules:
   - id: ENV.LAYER.001
@@ -218,3 +218,17 @@ rules:
       thresholdMax: 200000
       thresholdStep: 5000
       derived: 圆池直径的模数对齐由引擎侧 RULE_GRID_SNAP（ENV.SNAP.001 同阈值）裁决，本条不重复登记
+
+  - id: ENV.LAYOUT.001
+    target: Plan
+    description: 平面布置中任意两个构筑物的包络不得相交（不允许叠放）。
+    severity: ERROR
+    category: 工艺约束
+    source: Command Center 默认门禁（人工登记；v1 只判构筑物两两不相交，不查管线穿池）
+    check:
+      noOverlap: ">=1"
+    ui:
+      engine: RULE_LAYOUT_NO_OVERLAP
+      name: 构筑物不重叠
+      enabled: true
+      derived: noOverlap = 任意两池（rect-rect/rect-circle/circle-circle）均不相交 → 1，否则 0（贴边/相切不算）

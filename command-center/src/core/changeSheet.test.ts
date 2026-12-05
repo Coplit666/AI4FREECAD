@@ -231,6 +231,23 @@ test('M-L 圆池对象级修改：改直径记 Δ；移位时名称文本跟随�
   assert.match(moveRows[0].delta, /名称文本跟随移动（内容未变）/);
 });
 
+test('M-L 给管线加流向箭头：箭头作为新增对象出现，管线对象仍配对', () => {
+  const steps = pfdSteps();
+  const before = runSteps(steps);
+  const objects = objectNamesOfPlan(steps);
+  const withArrow = runSteps(
+    steps.map((s) =>
+      s.moduleId === 'DRAW_PROCESS_LINE' ? { ...s, params: { ...s.params, arrow: 'mid' } } : s
+    )
+  );
+  const diff = diffDocuments(before, withArrow, objects);
+  assert.equal(diff.modified.length, 0, '管线几何未变，不应产生修改行');
+  assert.equal(diff.addedObjects.length, 6, '6 条管线各派生一个箭头');
+  assert.ok(diff.addedObjects.every((c) => c.kind === 'arrow' && c.object?.startsWith('管线:')));
+  assert.equal(diff.added.length, 0);
+  assert.equal(diff.removed.length, 0);
+});
+
 test('K4 重名不配对：同名多件不猜，走对象级新增/删除', () => {
   const plate = (id: string, stepId: string, width: number) => ({
     id, kind: 'plate' as const, layer: 'CAD_TANK', x: 0, y: 0, width, height: 4000,

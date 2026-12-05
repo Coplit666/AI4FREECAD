@@ -41,6 +41,7 @@ import {
 } from './core/deterministicEngine';
 import { canonical_json, content_sha256 } from './core/digest';
 import { objectNamesOfPlan } from './core/planLinks';
+import { SKELETON_MISS_HINTS } from './server/skeletonCorpus';
 import {
   PLAN_DIRTY_NOTICE,
   nextDocAfterPlanEdit,
@@ -294,7 +295,11 @@ export default function App() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setAiError(data?.error || 'AI 规划服务响应异常，请检查输入或稍后重试。');
+        // 确定性骨架未命中原因随错误体回传（LLM 不可达时也要让用户看见解析为什么没接）
+        const missHint = data?.skeletonMiss
+          ? `确定性骨架未命中（${data.skeletonMiss}）：${SKELETON_MISS_HINTS[data.skeletonMiss] ?? data.skeletonMiss}。`
+          : '';
+        setAiError(`${missHint}${data?.error || 'AI 规划服务响应异常，请检查输入或稍后重试。'}`);
         return;
       }
 
