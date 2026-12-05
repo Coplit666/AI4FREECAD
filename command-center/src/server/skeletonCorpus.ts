@@ -46,6 +46,20 @@ const pline = (x1: number, y1: number, x2: number, y2: number, layer = 'CAD_PIPE
   params: { x1, y1, x2, y2, layer, ...(snap === undefined ? {} : { snap }) },
 });
 
+/** 圆池（M-L）：直径口径 */
+const roundTank = (
+  label: string,
+  diameter = 6000,
+  offsetX = 0,
+  offsetY = 0,
+  labelHeight = 300,
+  layer = 'CAD_TANK',
+  snap?: number
+): SkeletonStepSpec => ({
+  moduleId: 'DRAW_ROUND_TANK',
+  params: { diameter, label, labelHeight, offsetX, offsetY, layer, ...(snap === undefined ? {} : { snap }) },
+});
+
 const tnote = (content: string, x = 0, y = 0, height = 300, layer = 'CAD_TEXT'): SkeletonStepSpec => ({
   moduleId: 'ADD_TEXT_NOTE',
   params: { content, x, y, height, layer },
@@ -155,8 +169,8 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     id: 'I3-07',
     category: 'omission',
     prompt: '画一个圆形二沉池。',
-    expect: [tank('圆形二沉池')],
-    note: '构筑物无尺寸 → 缺省 6000×4000；前导动词/量词剥离后名含修饰词（"圆形二沉池"）',
+    expect: [roundTank('二沉池', 6000)],
+    note: '圆池（M-L）：圆形前缀判定 + 直径缺省 = 池宽缺省 6000；label 剥掉 圆形 前缀',
   },
   {
     id: 'I3-08',
@@ -233,6 +247,49 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     prompt: '→→→',
     expect: null,
     note: '有箭头但无构筑物名 → no-anchor（fail-closed）',
+  },
+
+  // ===== R 桶：圆池（M-L，直径口径）=====
+  {
+    id: 'R-01',
+    category: 'variant',
+    prompt: '画一个直径 8000 的圆形二沉池。',
+    expect: [roundTank('二沉池', 8000)],
+    note: '圆池直径（图形单位直通）+ 名称剥掉 圆形 前缀',
+  },
+  {
+    id: 'R-02',
+    category: 'omission',
+    prompt: '画一个直径 12m 的圆形二沉池。',
+    expect: [roundTank('二沉池', 12000)],
+    note: '圆池直径米单位 ×1000（12m → 12000）',
+  },
+  {
+    id: 'R-03',
+    category: 'combo',
+    prompt: '调节池→圆形二沉池→排放口。',
+    expect: [
+      tank('①调节池', 0),
+      pline(3000, 0, 6000, 0),
+      roundTank('②二沉池', 6000, 9000),
+      pline(12000, 0, 15000, 0),
+      tank('③排放口', 18000),
+    ],
+    note: '序列内圆形段：圆池按直径归一几何，连接线端点仍落在两池相邻边界',
+  },
+  {
+    id: 'R-04',
+    category: 'variant',
+    prompt: '画一个圆池。',
+    expect: [tank('圆池')],
+    note: '负例（不判圆池）：圆形|圆 后剩余名词不足 2 字 → 落回矩形池，行为不变',
+  },
+  {
+    id: 'R-05',
+    category: 'negative',
+    prompt: '画一个圆形的设备。',
+    expect: null,
+    note: '负例：圆形 后无构筑物词尾 → 无锚点，fail-closed 回退 LLM',
   },
 
   // ===== J3 桶：高程图（M-J，标高符号 ▽/EL 序列/米级映射）=====

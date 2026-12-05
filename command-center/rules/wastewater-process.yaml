@@ -25,7 +25,7 @@
 #   构筑物包络阈值按总图常用幅面折算（10 万图形单位 = 100m）。
 # ============================================================================
 
-# 条文 9 → 编译 9
+# 条文 10 → 编译 10
 
 rules:
   - id: ENV.LAYER.001
@@ -196,3 +196,25 @@ rules:
       name: 构筑物序列登记覆盖提示
       enabled: true
       derived: seqRegistered = 所有节点已登记且相邻迁移均在 ALLOWED_TRANSITIONS → 1；否则 0（只提示）
+
+  - id: ENV.TANK.002
+    target: PlanStep
+    description: 单体圆池直径不得超过总图有效幅面包络上限（示意图幅面），避免超限绘制。
+    severity: ERROR
+    category: 边界校验
+    source: Command Center 默认门禁（人工登记，10 万图形单位 = 100m 幅面）
+    when:
+      module: DRAW_ROUND_TANK
+    check:
+      diameter: "<=100000"
+    ui:
+      engine: RULE_ROUND_TANK_DIAMETER
+      name: 圆池直径上限
+      enabled: true
+      thresholdLabel: 最大允许直径
+      thresholdValue: 100000
+      thresholdUnit: mm
+      thresholdMin: 5000
+      thresholdMax: 200000
+      thresholdStep: 5000
+      derived: 圆池直径的模数对齐由引擎侧 RULE_GRID_SNAP（ENV.SNAP.001 同阈值）裁决，本条不重复登记

@@ -75,8 +75,8 @@ test('rule_files / load_rules_dir: 目录口径与树指纹', () => {
 
   const loaded = load_rules_dir(RULES_DIR);
   assert.equal(loaded.files.length, 1);
-  assert.equal(loaded.yamlRules.length, 9);
-  assert.equal(loaded.rules.length, 9);
+  assert.equal(loaded.yamlRules.length, 10);
+  assert.equal(loaded.rules.length, 10);
   assert.match(loaded.treeDigest, /^[0-9a-f]{16}$/);
   assert.match(loaded.contentDigest, /^[0-9a-f]{64}$/);
 
@@ -104,7 +104,7 @@ test('兑现判据：文件头部声明数 = 实际条数', () => {
   const text = fs.readFileSync(path.join(RULES_DIR, 'wastewater-process.yaml'), 'utf8');
   const declared = declared_compiled(text);
   assert.ok(declared !== null, '头部缺 条文 N → 编译 M 兑现声明');
-  assert.equal(declared, 9);
+  assert.equal(declared, 10);
 });
 
 test('severity 映射：ERROR→block，WARNING→warn（明示降级）', () => {
@@ -286,6 +286,26 @@ test('口径互证：序列合法性（ENV.SEQ.001/002）双评估器同裁决',
     const engine = engineVerdict(labels);
     assert.equal(engine.block, yamlBlock, `${labels.join('→')} 阻断裁决不一致`);
     assert.equal(engine.warn, yamlWarn, `${labels.join('→')} 提示裁决不一致`);
+  }
+});
+
+test('口径互证：圆池直径上限（ENV.TANK.002）双评估器同裁决', () => {
+  const loaded = load_rules_dir(RULES_DIR);
+  const { y, rule } = yamlChecks(loaded, 'RULE_ROUND_TANK_DIAMETER');
+
+  const engineVerdict = (d: number) => {
+    const step = {
+      stepId: 's', moduleId: 'DRAW_ROUND_TANK' as const, rationale: '', enabled: true,
+      params: { diameter: d, label: '二沉池', labelHeight: 300, layer: 'CAD_TANK' }, status: 'pending' as const,
+    };
+    const res = validateStepAgainstContext(step, null, [rule]);
+    return res.results.some((c) => c.ruleId === 'RULE_ROUND_TANK_DIAMETER' && c.severity === 'block');
+  };
+  const yamlVerdict = (d: number) =>
+    y.checks.some((c) => !evaluate_expr(c, { module: 'DRAW_ROUND_TANK', diameter: d }));
+
+  for (const d of [6000, 12000, 100000, 100001]) {
+    assert.equal(engineVerdict(d), yamlVerdict(d), `圆池直径 ${d} 双评估器裁决不一致`);
   }
 });
 

@@ -90,6 +90,10 @@ const ELEV_RE = new RegExp(
 const RESIZE_RE = new RegExp(
   `(?:把|将)?\\s*(.+?)\\s*的?\\s*(宽度|宽|高度|高)\\s*(?:改成|改为|调整为|调成|变成|设为)\\s*(${NUM})\\s*(m|米)?`
 );
+/** 圆池直径改写（M-L）：只对圆池生效，矩形池没有直径口径 */
+const DIAMETER_RESIZE_RE = new RegExp(
+  `(?:把|将)?\\s*(.+?)\\s*的?\\s*直径\\s*(?:改成|改为|调整为|调成|变成|设为)\\s*(${NUM})\\s*(m|米)?`
+);
 const RENAME_RE = /(?:把|将)?\s*(.+?)\s*的?\s*(?:改名|重命名)\s*(?:为|成|叫)\s*(.+?)\s*[。.;；]?$/;
 const MOVE_TO_RE = new RegExp(
   `(?:把|将)?\\s*(.+?)\\s*(?:移到|移动到|放到|置于)\\s*\\(?\\s*([+\\-]?${NUM})\\s*[,，]\\s*([+\\-]?${NUM})\\s*\\)?`
@@ -289,6 +293,9 @@ interface NewTankSpec {
   name: string;
   width: number;
   height: number;
+  /** 圆池（M-L）：直径口径 */
+  round: boolean;
+  diameter: number;
   elev: number | null;
 }
 
@@ -297,21 +304,49 @@ function parseNewTankSpec(raw: string): NewTankSpec | null {
   const elevM = /EL\s*([+\-]?\d+(?:\.\d+)?)/i.exec(t);
   const elev = elevM ? Number(elevM[1]) : null;
   t = t.replace(/EL\s*[+\-]?\d+(?:\.\d+)?/i, ' ');
+  // 圆池：名字前有 圆形|圆 且剩余名词 ≥2 字（与创建路径同口径）
+  const roundM = /(?:圆形|圆)\s*([\u4e00-\u9fa5A-Za-z0-9/]{1,12}(?:池|井|口|器|塔|床))(?=[，。；！？\s]|$)/.exec(t);
+  const diaM = new RegExp(`(?:直径|Φ|Ø|D)\\s*(?:为|是|=|:)?\\s*(${NUM})\\s*(m|米)?`).exec(t);
   const size = extractSizePair(t);
   t = t.replace(new RegExp(`${NUM}\\s*(?:m|米)?\\s*[x×]\\s*${NUM}\\s*(?:m|米)?`), ' ');
+  t = t.replace(new RegExp(`(?:直径|Φ|Ø|D)\\s*(?:为|是|=|:)?\\s*${NUM}\\s*(?:m|米)?`), ' ');
   t = t.replace(/^[\s"'“”‘’]*(?:一个|一座|一条)?[\s"'“”‘’]*/, '');
   t = t.replace(/^的+/, '').replace(/的+$/, '').trim();
+  if (roundM) {
+    const v = diaM ? Number(diaM[1]) : Number.NaN;
+    const diameter = Number.isFinite(v) ? (diaM![2] || v < 200 ? v * 1000 : v) : 6000;
+    return { name: stripSeqNumber(roundM[1]), width: diameter, height: diameter, round: true, diameter, elev };
+  }
   const name = stripSeqNumber(t);
   if (!name) return null;
-  return { name, width: size?.w ?? 6000, height: size?.h ?? 4000, elev };
+  return { name, width: size?.w ?? 6000, height: size?.h ?? 4000, round: false, diameter: 0, elev };
 }
 
 function tankStep(
   stepId: string,
   label: string,
   geom: TankGeom,
-  profile: boolean
+  profile: boolean,
+  round = false
 ): PlanStep {
+  if (round) {
+    return {
+      stepId,
+      moduleId: 'DRAW_ROUND_TANK',
+      rationale: `工艺构筑物 ${label}（圆池，确定性编辑插入）`,
+      enabled: true,
+      params: {
+        diameter: geom.width,
+        label,
+        labelHeight: 300,
+        offsetX: geom.offsetX,
+        offsetY: geom.offsetY,
+        layer: 'CAD_TANK',
+        ...(profile ? { snap: 0 } : {}),
+      },
+      status: 'pending',
+    };
+  }
   return {
     stepId,
     moduleId: 'DRAW_PROCESS_TANK',
@@ -397,7 +432,15 @@ function applyResize(
   node: TankNode,
   field: 'width' | 'height',
   value: number
-): void {
+): SkeletonEditRefused | null {
+  if (node.round) {
+    return {
+      applied: false,
+      reason: 'unsupported',
+      message: `${node.name} 是圆池，没有${field === 'width' ? '宽度' : '高度'}口径；请改用"把${node.name}直径改成 …"。`,
+      candidates: ctx.seq.tanks.map((t) => t.name),
+    };
+  }
   const old = Number(ctx.steps.find((s) => s.stepId === node.stepId)?.params[field]);
   patchStep(ctx, node.stepId, { [field]: value });
   ctx.ops.push({
@@ -406,6 +449,28 @@ function applyResize(
     detail: `${node.name} ${field === 'width' ? '宽度' : '高度'} ${old}→${value}（Δ${value - old >= 0 ? '+' : ''}${value - old}）`,
   });
   relinkAround(ctx, [node.stepId]);
+  return null;
+}
+
+/** 圆池直径改写（M-L）：只对圆池生效。 */
+function applyDiameter(ctx: EditContext, node: TankNode, value: number): SkeletonEditRefused | null {
+  if (!node.round) {
+    return {
+      applied: false,
+      reason: 'unsupported',
+      message: `${node.name} 是矩形池，没有直径口径；请改用宽度/高度。`,
+      candidates: ctx.seq.tanks.map((t) => t.name),
+    };
+  }
+  const old = Number(ctx.steps.find((s) => s.stepId === node.stepId)?.params.diameter);
+  patchStep(ctx, node.stepId, { diameter: value });
+  ctx.ops.push({
+    kind: 'resize',
+    stepId: node.stepId,
+    detail: `${node.name} 直径 ${old}→${value}（Δ${value - old >= 0 ? '+' : ''}${value - old}）`,
+  });
+  relinkAround(ctx, [node.stepId]);
+  return null;
 }
 
 function applyElevation(ctx: EditContext, node: TankNode, value: number): SkeletonEditRefused | null {
@@ -579,7 +644,7 @@ function applyInsert(
 
   const label = `${seqNumber(anchor ? anchor.ordinal + 1 : 0)}${spec.name}`;
   const tankId = newStepId(ctx, 'tank');
-  const block: PlanStep[] = [tankStep(tankId, label, newGeom, profile)];
+  const block: PlanStep[] = [tankStep(tankId, label, newGeom, profile, spec.round)];
   if (profile && spec.elev !== null) {
     block.push(elevationStep(newStepId(ctx, 'elev'), spec.elev, newGeom.offsetX));
   }
@@ -627,7 +692,9 @@ function applyInsert(
   ctx.ops.push({
     kind: 'insert',
     stepId: tankId,
-    detail: `插入构筑物 ${label}（${spec.width}×${spec.height} @ 池心 (${newGeom.offsetX}, ${newGeom.offsetY})）`,
+    detail: spec.round
+      ? `插入圆池 ${label}（Ø${spec.diameter} @ 圆心 (${newGeom.offsetX}, ${newGeom.offsetY})）`
+      : `插入构筑物 ${label}（${spec.width}×${spec.height} @ 池心 (${newGeom.offsetX}, ${newGeom.offsetY})）`,
   });
   if (ctx.seq.tanks.some((t) => t.name === spec.name)) {
     ctx.warnings.push(`计划中已存在同名构筑物 ${spec.name}，后续编辑需先改名区分（歧义将被拒绝）。`);
@@ -719,7 +786,23 @@ export function parseSkeletonEdit(prompt: string, steps: PlanStep[]): SkeletonEd
     if (!Number.isFinite(value) || value <= 0) {
       return { applied: false, reason: 'unsupported', message: `尺寸值 "${sizeM[3]}" 无效。` };
     }
-    applyResize(ctx, r.node, /宽/.test(sizeM[2]) ? 'width' : 'height', value);
+    const refusal = applyResize(ctx, r.node, /宽/.test(sizeM[2]) ? 'width' : 'height', value);
+    if (refusal) return refusal;
+    return finish(ctx, original);
+  }
+
+  // ---- 改直径（圆池，M-L）----
+  const diaM = DIAMETER_RESIZE_RE.exec(text);
+  if (diaM) {
+    if (steps.length === 0) return emptyPlan();
+    const r = resolveTank(ctx.seq, diaM[1]);
+    if ('refusal' in r) return r.refusal;
+    const value = toGraphicUnits(diaM[2], diaM[3]);
+    if (!Number.isFinite(value) || value <= 0) {
+      return { applied: false, reason: 'unsupported', message: `直径值 "${diaM[2]}" 无效。` };
+    }
+    const refusal = applyDiameter(ctx, r.node, value);
+    if (refusal) return refusal;
     return finish(ctx, original);
   }
 

@@ -106,6 +106,27 @@ function extractTankName(text: string): string | null {
     .replace(/^的/, '');
 }
 
+/**
+ * 圆池判定（M-L）：名字前有 圆形|圆 **且** 剩余名词 ≥2 字（"圆池"不认，落回矩形，行为不变）。
+ * label 剥掉 圆形 前缀——否则 domainRules 节点归一认不出，白吃一次序列告警。
+ */
+const ROUND_TANK_RE =
+  /(?:圆形|圆)\s*([\u4e00-\u9fa5A-Za-z0-9/]{1,12}(?:池|井|口|器|塔|床))(?=[，。；！？\s]|$)/;
+const DIAMETER_RE = new RegExp(`(?:直径|Φ|Ø|D)\\s*(?:为|是|=|:)?\\s*(${NUM})\\s*(m|米)?`);
+
+function extractRoundTank(text: string): { name: string; diameter: number | null } | null {
+  const m = ROUND_TANK_RE.exec(text);
+  if (!m) return null;
+  const dm = DIAMETER_RE.exec(text);
+  let diameter: number | null = null;
+  if (dm) {
+    const v = Number(dm[1]);
+    // 与 extractSizePair 同口径：显式 m/米 或 <200 → ×1000
+    if (Number.isFinite(v)) diameter = dm[2] || v < 200 ? v * 1000 : v;
+  }
+  return { name: m[1], diameter };
+}
+
 /** 文本注释抽取：成对引号内容（直/弯单双引号），可选"在 (x, y)"位置 */
 function extractTextNotes(text: string): Array<{ content: string; x: number; y: number }> {
   const out: Array<{ content: string; x: number; y: number }> = [];
@@ -178,11 +199,12 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   const sequence = extractSequence(workText);
   const size = extractSizePair(workText);
   const singleName = sequence ? null : extractTankName(workText);
+  const roundSingle = sequence ? null : extractRoundTank(workText);
   const explicitPipes = extractPipes(text);
   const elevMark = extractElevationMark(text);
 
   const hasSequenceIntent = /→|->/.test(text);
-  if (!sequence && !singleName && rawNotes.length === 0 && explicitPipes.length === 0 && !elevMark) {
+  if (!sequence && !singleName && !roundSingle && rawNotes.length === 0 && explicitPipes.length === 0 && !elevMark) {
     return {
       plan: null,
       miss: {
@@ -212,55 +234,99 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     const segName = (seg: string) =>
       seg.replace(/EL\s*[+\-]?\d+(?:\.\d+)?/i, '').trim() || seg.trim();
 
-    sequence.forEach((name, i) => {
-      const oy = isProfile && elevs[i] !== null ? Number((elevs[i]! * 1000).toFixed(2)) : 0;
-      // 装配序：前一构筑物 → 连接管线（高程模式为跌落线）→ 当前构筑物 → 标高符号
-      if (i > 0) {
-        const prevX = (i - 1) * (tankW + gap);
-        const oxPrev = i * (tankW + gap);
-        const prevY = isProfile && elevs[i - 1] !== null ? Number((elevs[i - 1]! * 1000).toFixed(2)) : 0;
-        steps.push({
-          moduleId: 'DRAW_PROCESS_LINE',
-          rationale: `${seqNumber(i - 1)}${segName(sequence[i - 1])} → ${seqNumber(i)}${segName(name)} 连接管线（${isProfile ? '水面跌落线' : '流程序列'}直出）`,
-          enabled: true,
-          // 共享连接构造器（planLinks.buildLinkParams）：创建路径与编辑路径同一公式
-          params: buildLinkParams(
-            { offsetX: prevX, offsetY: prevY, width: tankW, height: tankH },
-            { offsetX: oxPrev, offsetY: oy, width: tankW, height: tankH },
-            isProfile
-          ),
-        });
-      }
+    // 逐段几何：矩形池用缺省/尺寸对，圆池段用直径（缺省 = 池宽缺省）；全矩形时与旧值逐字节一致
+    const segs = sequence.map((seg, i) => {
+      const round = extractRoundTank(seg);
       const ox = i * (tankW + gap);
-      steps.push({
-        moduleId: 'DRAW_PROCESS_TANK',
-        rationale: `工艺构筑物 ${seqNumber(i)}${segName(name)}（${isProfile ? '高程' : '流程'}序列直出）`,
-        enabled: true,
-        params: {
-          width: tankW,
-          height: tankH,
-          label: `${seqNumber(i)}${segName(name)}`,
-          labelHeight: 300,
+      const oy = isProfile && elevs[i] !== null ? Number((elevs[i]! * 1000).toFixed(2)) : 0;
+      const diameter = round ? (round.diameter ?? tankW) : null;
+      return {
+        name: round ? round.name : segName(seg),
+        round,
+        diameter,
+        geom: {
           offsetX: ox,
           offsetY: oy,
-          layer: 'CAD_TANK',
-          ...(isProfile ? { snap: 0 } : {}),
+          width: diameter ?? tankW,
+          height: diameter ?? tankH,
         },
-      });
+      };
+    });
+
+    segs.forEach((cur, i) => {
+      // 装配序：前一构筑物 → 连接管线（高程模式为跌落线）→ 当前构筑物 → 标高符号
+      if (i > 0) {
+        steps.push({
+          moduleId: 'DRAW_PROCESS_LINE',
+          rationale: `${seqNumber(i - 1)}${segs[i - 1].name} → ${seqNumber(i)}${cur.name} 连接管线（${isProfile ? '水面跌落线' : '流程序列'}直出）`,
+          enabled: true,
+          // 共享连接构造器（planLinks.buildLinkParams）：创建路径与编辑路径同一公式
+          params: buildLinkParams(segs[i - 1].geom, cur.geom, isProfile),
+        });
+      }
+      const label = `${seqNumber(i)}${cur.name}`;
+      steps.push(
+        cur.round
+          ? {
+              moduleId: 'DRAW_ROUND_TANK',
+              rationale: `工艺构筑物 ${label}（圆池，${isProfile ? '高程' : '流程'}序列直出）`,
+              enabled: true,
+              params: {
+                diameter: cur.diameter!,
+                label,
+                labelHeight: 300,
+                offsetX: cur.geom.offsetX,
+                offsetY: cur.geom.offsetY,
+                layer: 'CAD_TANK',
+                ...(isProfile ? { snap: 0 } : {}),
+              },
+            }
+          : {
+              moduleId: 'DRAW_PROCESS_TANK',
+              rationale: `工艺构筑物 ${label}（${isProfile ? '高程' : '流程'}序列直出）`,
+              enabled: true,
+              params: {
+                width: tankW,
+                height: tankH,
+                label,
+                labelHeight: 300,
+                offsetX: cur.geom.offsetX,
+                offsetY: cur.geom.offsetY,
+                layer: 'CAD_TANK',
+                ...(isProfile ? { snap: 0 } : {}),
+              },
+            }
+      );
       if (isProfile && elevs[i] !== null) {
         steps.push({
           moduleId: 'ADD_ELEVATION_MARK',
-          rationale: `标高符号 ${seqNumber(i)}${segName(name)} EL${elevs[i]! >= 0 ? '+' : ''}${elevs[i]!.toFixed(3)}（高程序列直出）`,
+          rationale: `标高符号 ${label} EL${elevs[i]! >= 0 ? '+' : ''}${elevs[i]!.toFixed(3)}（高程序列直出）`,
           enabled: true,
-          params: { value: elevs[i]!, x: ox, layer: 'CAD_ELEV' },
+          params: { value: elevs[i]!, x: cur.geom.offsetX, layer: 'CAD_ELEV' },
         });
       }
     });
     parts.push(
       isProfile
-        ? `高程流程 ${sequence.length} 个构筑物（${sequence.map((n, i) => `${seqNumber(i)}${segName(n)} EL${elevs[i]! >= 0 ? '+' : ''}${elevs[i]!.toFixed(3)}`).join('→')}）`
-        : `工艺流程 ${sequence.length} 个构筑物（${sequence.map((n, i) => `${seqNumber(i)}${n}`).join('→')}）`
+        ? `高程流程 ${sequence.length} 个构筑物（${segs.map((s, i) => `${seqNumber(i)}${s.name} EL${elevs[i]! >= 0 ? '+' : ''}${elevs[i]!.toFixed(3)}`).join('→')}）`
+        : `工艺流程 ${sequence.length} 个构筑物（${segs.map((s, i) => `${seqNumber(i)}${s.name}`).join('→')}）`
     );
+  } else if (roundSingle) {
+    const diameter = roundSingle.diameter ?? tankW;
+    steps.push({
+      moduleId: 'DRAW_ROUND_TANK',
+      rationale: `工艺构筑物 ${roundSingle.name}（圆池，确定性解析）`,
+      enabled: true,
+      params: {
+        diameter,
+        label: roundSingle.name,
+        labelHeight: 300,
+        offsetX: 0,
+        offsetY: 0,
+        layer: 'CAD_TANK',
+      },
+    });
+    parts.push(`圆池 ${roundSingle.name} Ø${diameter}`);
   } else if (singleName) {
     const ox = 0;
     steps.push({

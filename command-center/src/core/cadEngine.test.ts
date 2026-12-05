@@ -338,6 +338,81 @@ test('K0-3 预设与骨架解析器同构：预设的 (moduleId, params) 序列 
   }
 });
 
+test('M-L 圆池：circle + 居中名称文本复合产出，直径口径与 AutoLISP', () => {
+  const round = createPlanStepFromModule('DRAW_ROUND_TANK', 's1', '圆池', {
+    diameter: 12000, label: '二沉池', labelHeight: 300, offsetX: 9000, offsetY: 0, layer: 'CAD_TANK',
+  });
+  const res = executePlanStep(createInitialDocumentState(), round, INITIAL_DETERMINISTIC_RULES);
+  assert.equal(res.executed, true);
+
+  const circle = res.nextDoc.entities.find((e) => e.kind === 'circle');
+  assert.ok(circle && circle.kind === 'circle');
+  assert.equal(circle.cx, 9000);
+  assert.equal(circle.cy, 0);
+  assert.equal(circle.diameter, 12000);
+  assert.equal(circle.layer, 'CAD_TANK');
+  assert.equal(circle.role, 'tank');
+
+  const label = res.nextDoc.entities.find((e) => e.kind === 'text');
+  assert.ok(label && label.kind === 'text');
+  assert.equal(label.content, '二沉池');
+  // 居中估算：3 字 × 300 字高 = 900，插入点 x = 9000 − 450
+  assert.equal(label.x, 8550);
+  assert.equal(label.layer, 'CAD_TEXT');
+
+  const script = generateAutoLispScript(res.nextDoc);
+  assert.match(script, /_CIRCLE/);
+  assert.match(script, /"9000,0"/);
+});
+
+test('M-L 圆池门禁：直径 ≤0 与超上限均被拦截（零产物）', () => {
+  for (const [d, blocked] of [
+    [0, true], [-100, true], [6000, false], [100000, false], [100001, true],
+  ] as Array<[number, boolean]>) {
+    const step = createPlanStepFromModule('DRAW_ROUND_TANK', 's1', '圆池', {
+      diameter: d, label: '二沉池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK',
+    });
+    const validation = validatePlanDeterministically([step], INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+    assert.equal(validation.totalBlocks, blocked ? 1 : 0, `圆池直径 ${d} 门禁裁决不符`);
+    if (blocked) {
+      assert.ok(
+        validation.checksByStep['s1'].some((c) => c.ruleId === 'RULE_ROUND_TANK_DIAMETER' && c.severity === 'block')
+      );
+    }
+    const exec = executeFullPlan(createInitialDocumentState(), [step], INITIAL_DETERMINISTIC_RULES);
+    assert.equal(exec.nextDoc.entities.length, blocked ? 0 : 2, `圆池直径 ${d} 产物数不符`);
+  }
+});
+
+test('M-L 圆池标注：target 按名定位到圆池，尺寸标注读作 Ø', () => {
+  const tank = createPlanStepFromModule('DRAW_PROCESS_TANK', 's1', '矩形池', {
+    width: 6000, height: 4000, label: '调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK',
+  });
+  const round = createPlanStepFromModule('DRAW_ROUND_TANK', 's2', '圆池', {
+    diameter: 12000, label: '二沉池', labelHeight: 300, offsetX: 9000, offsetY: 0, layer: 'CAD_TANK',
+  });
+  const cl = createPlanStepFromModule('ADD_CENTERLINES', 's3', '中心线', {
+    overhang: 500, layer: 'CAD_CENTER', target: '二沉池',
+  });
+  const dim = createPlanStepFromModule('ADD_LINEAR_DIMENSION', 's4', '标注', {
+    axis: 'horizontal', offset: 1000, layer: 'CAD_DIM', target: '二沉池',
+  });
+
+  const validation = validatePlanDeterministically([tank, round, cl, dim], INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+  assert.equal(validation.totalBlocks, 0);
+
+  const exec = executeFullPlan(createInitialDocumentState(), [tank, round, cl, dim], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  const hLine = exec.nextDoc.entities.find((e) => e.kind === 'centerline');
+  assert.ok(hLine && hLine.kind === 'centerline');
+  // 圆池圆心 (9000,0) 半径 6000 + 外延 500 → 水平中心线 x ∈ [2500, 15500]
+  assert.equal(hLine.x1, 2500);
+  assert.equal(hLine.x2, 15500);
+  const d = exec.nextDoc.entities.find((e) => e.kind === 'dimension');
+  assert.ok(d && d.kind === 'dimension');
+  assert.equal(d.label, 'Ø12000 mm');
+});
+
 test('K5 标注 target 按名称定位到指定构筑物（而非最新池）', () => {
   const tank1 = createPlanStepFromModule('DRAW_PROCESS_TANK', 's1', '①调节池', {
     width: 6000, height: 4000, label: '①调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK',

@@ -84,7 +84,9 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
 
   /** K3：编辑模板锚定的构筑物名（取计划里第一个池，去掉 ① 编号） */
   const firstTankName = useMemo(() => {
-    const tank = steps.find((s) => s.moduleId === 'DRAW_PROCESS_TANK');
+    const tank = steps.find(
+      (s) => s.moduleId === 'DRAW_PROCESS_TANK' || s.moduleId === 'DRAW_ROUND_TANK'
+    );
     return tank ? stripSeqNumber(String(tank.params.label ?? '')) : '';
   }, [steps]);
 

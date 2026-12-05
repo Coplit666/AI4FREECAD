@@ -268,6 +268,8 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
 
               if (entity.kind === 'circle') {
                 const r = entity.diameter / 2;
+                // 圆池（CAD_TANK）按池体观感渲染：与矩形池同填充、不画机械十字线（中心线由 ADD_CENTERLINES 给）
+                const isTank = entity.layer === 'CAD_TANK';
                 return (
                   <g
                     key={entity.id}
@@ -281,32 +283,36 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       cx={entity.cx}
                       cy={entity.cy}
                       r={r}
-                      fill="#020617"
-                      fillOpacity="0.85"
+                      fill={isTank ? '#0F172A' : '#020617'}
+                      fillOpacity={isTank ? '0.45' : '0.85'}
                       stroke={strokeColor}
                       strokeWidth={isSelected ? 1.6 : 1.1}
                       vectorEffect="non-scaling-stroke"
                     />
-                    <line
-                      x1={entity.cx - r - 2}
-                      y1={entity.cy}
-                      x2={entity.cx + r + 2}
-                      y2={entity.cy}
-                      stroke={strokeColor}
-                      strokeOpacity="0.45"
-                      strokeWidth="0.5"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                    <line
-                      x1={entity.cx}
-                      y1={entity.cy - r - 2}
-                      x2={entity.cx}
-                      y2={entity.cy + r + 2}
-                      stroke={strokeColor}
-                      strokeOpacity="0.45"
-                      strokeWidth="0.5"
-                      vectorEffect="non-scaling-stroke"
-                    />
+                    {!isTank && (
+                      <>
+                        <line
+                          x1={entity.cx - r - 2}
+                          y1={entity.cy}
+                          x2={entity.cx + r + 2}
+                          y2={entity.cy}
+                          stroke={strokeColor}
+                          strokeOpacity="0.45"
+                          strokeWidth="0.5"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={entity.cx}
+                          y1={entity.cy - r - 2}
+                          x2={entity.cx}
+                          y2={entity.cy + r + 2}
+                          stroke={strokeColor}
+                          strokeOpacity="0.45"
+                          strokeWidth="0.5"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </>
+                    )}
                   </g>
                 );
               }

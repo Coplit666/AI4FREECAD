@@ -3,6 +3,7 @@ export type CadModuleCategory = 'layer' | 'process' | 'annotation';
 export type CadModuleId =
   | 'CREATE_LAYER'
   | 'DRAW_PROCESS_TANK'
+  | 'DRAW_ROUND_TANK'
   | 'DRAW_PROCESS_LINE'
   | 'ADD_TEXT_NOTE'
   | 'ADD_ELEVATION_MARK'
@@ -104,8 +105,9 @@ export interface CadCircleEntity {
   cx: number;
   cy: number;
   diameter: number;
-  /** 沉头孔=同心双圆复合：counterbore_face 大径沉头 / counterbore_pilot 小径通孔（M-H/H3） */
-  role: 'mounting_hole' | 'center_bore' | 'counterbore_face' | 'counterbore_pilot';
+  /** 沉头孔=同心双圆复合：counterbore_face 大径沉头 / counterbore_pilot 小径通孔（M-H/H3）；
+   *  tank=圆池构筑物（M-L）；imported=dxf2ir 装载 CIRCLE 的实际取值（无角色语义） */
+  role: 'mounting_hole' | 'center_bore' | 'counterbore_face' | 'counterbore_pilot' | 'tank' | 'imported';
   sourceStepId: string;
 }
 

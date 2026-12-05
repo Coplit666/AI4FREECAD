@@ -11,7 +11,8 @@ export const SESSION_KEY = 'ai4cad.session.v1';
 // 掩盖新域词汇，bump 让旧会话整体作废重引导（fail-safe 设计内，3 于 2026-11-22 M-I）
 // M-J 后续规则深化：旧会话会恢复旧规则快照并跳过登记装载，4 于 2026-11-24 递增。
 // M-K/K5：catalog 增标注 target 参数——旧会话的冻结 catalog 会吞掉 target，5 于 2026-12-05 递增。
-export const SESSION_VERSION = 5;
+// M-L：catalog 增圆池模块 DRAW_ROUND_TANK（+ 管线 arrow 参数）——旧会话冻结目录会吞掉新模块，6 递增。
+export const SESSION_VERSION = 6;
 
 export interface KVStore {
   getItem(key: string): string | null;

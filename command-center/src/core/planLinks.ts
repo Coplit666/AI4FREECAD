@@ -54,6 +54,8 @@ export interface TankNode {
   label: string;
   /** 去编号后的名称（对象名的基准） */
   name: string;
+  /** true = 圆池（DRAW_ROUND_TANK，M-L） */
+  round: boolean;
   geom: TankGeom;
 }
 
@@ -81,12 +83,20 @@ export interface PlanSequence {
   standaloneLineStepIds: string[];
 }
 
+/** 池步判定：矩形池或圆池（M-L）。 */
+export function isTankStep(step: PlanStep): boolean {
+  return step.moduleId === 'DRAW_PROCESS_TANK' || step.moduleId === 'DRAW_ROUND_TANK';
+}
+
 export function tankGeomOf(step: PlanStep): TankGeom {
+  const round = step.moduleId === 'DRAW_ROUND_TANK';
+  const diameter = num(step.params.diameter);
   return {
     offsetX: num(step.params.offsetX),
     offsetY: num(step.params.offsetY),
-    width: num(step.params.width),
-    height: num(step.params.height),
+    // 圆池归一为外接方框：主导轴法的边界点对圆池正好是 圆心 ± 半径
+    width: round ? diameter : num(step.params.width),
+    height: round ? diameter : num(step.params.height),
   };
 }
 
@@ -155,7 +165,7 @@ export function sequenceLinks(steps: PlanStep[]): PlanSequence {
   let current: TankNode | null = null;
 
   steps.forEach((step, index) => {
-    if (step.moduleId === 'DRAW_PROCESS_TANK') {
+    if (isTankStep(step)) {
       const label = String(step.params.label ?? '');
       const node: TankNode = {
         stepId: step.stepId,
@@ -163,6 +173,7 @@ export function sequenceLinks(steps: PlanStep[]): PlanSequence {
         ordinal: tanks.length,
         label,
         name: stripSeqNumber(label),
+        round: step.moduleId === 'DRAW_ROUND_TANK',
         geom: tankGeomOf(step),
       };
       if (current) {

@@ -31,6 +31,10 @@ def _sig(e: dict) -> tuple:
     if e["kind"] == "text":
         return ("text", e["layer"], round(e["x"], 6), round(e["y"], 6),
                 round(e["height"], 6), e["content"])
+    if e["kind"] == "arrow":
+        # 流向箭头/标高符号 ▽ 共用原语（M-J/J1 + M-L）：尖端 + 底边长 + 四向
+        return ("arrow", e["layer"], round(e["x"], 6), round(e["y"], 6),
+                round(e["size"], 6), e["direction"])
     m = abs(e["x2"] - e["x1"]) if e["axis"] == "horizontal" else abs(e["y2"] - e["y1"])
     return ("dimension", e["layer"], e["axis"], round(m, 3))
 
@@ -93,6 +97,41 @@ def test_text_and_line_roundtrip_zero_diff(servo_ir: dict, tmp_path) -> None:
     ir2, report = extract(__import__("ezdxf").readfile(str(dxf)))
     assert report["unrecognized"] == []
     assert sorted(map(_sig, ir2["entities"])) == sorted(map(_sig, ir["entities"]))
+
+
+def test_round_tank_and_flow_arrow_roundtrip_zero_diff(servo_ir: dict, tmp_path) -> None:
+    """圆池（CAD_TANK 上的 circle）+ 流向箭头（CAD_PIPE 上的 arrow）往返零差异（M-L 判据）。
+
+    载体行为零改动：只验证既有九类白名单已覆盖这两类形状——CIRCLE 与
+    "3 顶点零凸度 + 轴对齐等腰 + 高=底边"三角必须被认回，且 unrecognized 为空。
+    """
+    ir = copy.deepcopy(servo_ir)
+    ir["layers"].append({"name": "CAD_TANK", "color": "#10B981", "lineType": "CONTINUOUS", "visible": True})
+    ir["layers"].append({"name": "CAD_PIPE", "color": "#22D3EE", "lineType": "CONTINUOUS", "visible": True})
+    ir["entities"].append({
+        "id": "roundtank_1", "kind": "circle", "layer": "CAD_TANK",
+        "cx": 9000, "cy": 0, "diameter": 12000, "role": "tank", "sourceStepId": "step_1",
+    })
+    ir["entities"].append({
+        "id": "pipe_2", "kind": "line", "layer": "CAD_PIPE",
+        "x1": 3000, "y1": 0, "x2": 9000, "y2": 0, "sourceStepId": "step_2",
+    })
+    ir["entities"].append({
+        "id": "pipearrow_2", "kind": "arrow", "layer": "CAD_PIPE",
+        "x": 6150, "y": 0, "size": 300, "direction": "right", "sourceStepId": "step_2",
+    })
+
+    dxf = tmp_path / "layout.dxf"
+    _to_dxf(ir, dxf)
+    ir2, report = extract(__import__("ezdxf").readfile(str(dxf)))
+    assert report["unrecognized"] == []
+    assert sorted(map(_sig, ir2["entities"])) == sorted(map(_sig, ir["entities"]))
+    # 幂等轮次
+    dxf2 = tmp_path / "layout2.dxf"
+    _to_dxf(ir2, dxf2)
+    ir3, report2 = extract(__import__("ezdxf").readfile(str(dxf2)))
+    assert report2["unrecognized"] == []
+    assert sorted(map(_sig, ir3["entities"])) == sorted(map(_sig, ir2["entities"]))
 
 
 def test_pocket_roundtrip_zero_diff(servo_ir: dict, tmp_path) -> None:

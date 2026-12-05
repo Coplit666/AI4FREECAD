@@ -7,7 +7,7 @@ import {
   entitySignature,
   successorSnapshot,
 } from './changeSheet';
-import { createInitialDocumentState, executeFullPlan } from './deterministicEngine';
+import { createInitialDocumentState, createPlanStepFromModule, executeFullPlan } from './deterministicEngine';
 import { CAD_PRESETS, INITIAL_DETERMINISTIC_RULES } from './cadCatalog';
 import { objectNamesOfPlan } from './planLinks';
 import { CadDocumentState, PlanStep } from './cadTypes';
@@ -206,6 +206,29 @@ test('K4 改图单 v2 文本：修改（按对象）在前；旧记录无 object
   assert.ok(!legacy.includes('### 修改（按对象）'), '无 objects 的老记录不得假装认识对象');
   assert.match(legacy, /### 新增实体/);
   assert.match(legacy, /### 删除实体/);
+});
+
+test('M-L 圆池对象级修改：改直径记 Δ；移位时名称文本跟随并成一行', () => {
+  const step = createPlanStepFromModule('DRAW_ROUND_TANK', 'step_0', '圆池', {
+    diameter: 6000, label: '二沉池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK',
+  });
+  const before = runSteps([step]);
+  const objects = objectNamesOfPlan([step]);
+
+  const resized = runSteps([{ ...step, params: { ...step.params, diameter: 12000 } }]);
+  const diffDiameter = diffDocuments(before, resized, objects);
+  const diameterRows = diffDiameter.modified.filter((m) => m.object === '二沉池');
+  assert.equal(diameterRows.length, 1);
+  assert.equal(diameterRows[0].kind, 'circle');
+  assert.match(diameterRows[0].delta, /Ø6000→Ø12000（Δ\+6000）/);
+
+  const moved = runSteps([{ ...step, params: { ...step.params, offsetX: 3000 } }]);
+  const diffMove = diffDocuments(before, moved, objects);
+  const moveRows = diffMove.modified.filter((m) => m.object === '二沉池');
+  assert.equal(moveRows.length, 1, '圆池与名称文本应并成一行');
+  assert.equal(moveRows[0].kind, 'circle');
+  assert.match(moveRows[0].delta, /圆心/);
+  assert.match(moveRows[0].delta, /名称文本跟随移动（内容未变）/);
 });
 
 test('K4 重名不配对：同名多件不猜，走对象级新增/删除', () => {

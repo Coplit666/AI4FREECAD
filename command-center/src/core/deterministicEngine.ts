@@ -74,27 +74,51 @@ export function applyGridSnap(value: number, gridStep: number): number {
   return Math.round(value / gridStep) * gridStep;
 }
 
-function findLatestPlate(entities: CadEntity[]): CadPlateEntity | undefined {
+/** 构筑物包络框：矩形池 = plate；圆池（M-L）= CAD_TANK 上的 circle 归一为外接方框。 */
+interface TankFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cornerRadius: number;
+  /** true = 圆池（尺寸标注读作 Ø） */
+  round: boolean;
+}
+
+function tankFrameOf(e: CadEntity): TankFrame | null {
+  if (e.kind === 'plate') {
+    return { x: e.x, y: e.y, width: e.width, height: e.height, cornerRadius: e.cornerRadius, round: false };
+  }
+  if (e.kind === 'circle' && e.layer === 'CAD_TANK') {
+    const r = e.diameter / 2;
+    return { x: e.cx - r, y: e.cy - r, width: e.diameter, height: e.diameter, cornerRadius: 0, round: true };
+  }
+  return null;
+}
+
+function findLatestTank(entities: CadEntity[]): TankFrame | undefined {
   for (let i = entities.length - 1; i >= 0; i--) {
-    if (entities[i].kind === 'plate') {
-      return entities[i] as CadPlateEntity;
-    }
+    const frame = tankFrameOf(entities[i]);
+    if (frame) return frame;
   }
   return undefined;
 }
 
 /**
- * K5 标注定位：按构筑物名称找池框。名称文本与池框同源（同一 sourceStepId）才算数，
- * 独立注释文本即便内容相同也不会被误认成构筑物。
+ * K5 标注定位：按构筑物名称找池框（矩形池或圆池）。名称文本与池框同源（同一 sourceStepId）
+ * 才算数，独立注释文本即便内容相同也不会被误认成构筑物。
  */
-function findPlateByTarget(entities: CadEntity[], target: string): CadPlateEntity | undefined {
+function findTankByTarget(entities: CadEntity[], target: string): TankFrame | undefined {
   const want = stripSeqNumber(target);
   if (!want) return undefined;
   for (let i = entities.length - 1; i >= 0; i--) {
     const e = entities[i];
     if (e.kind !== 'text' || stripSeqNumber(e.content) !== want) continue;
-    const plate = entities.find((p) => p.kind === 'plate' && p.sourceStepId === e.sourceStepId);
-    if (plate) return plate as CadPlateEntity;
+    for (const p of entities) {
+      if (p.sourceStepId !== e.sourceStepId) continue;
+      const frame = tankFrameOf(p);
+      if (frame) return frame;
+    }
   }
   return undefined;
 }
@@ -108,7 +132,7 @@ export function validateAnnotationTargets(
   const results: RuleCheckResult[] = [];
   for (const step of steps) {
     if (!step.enabled) continue;
-    if (step.moduleId === 'DRAW_PROCESS_TANK') {
+    if (step.moduleId === 'DRAW_PROCESS_TANK' || step.moduleId === 'DRAW_ROUND_TANK') {
       tankNames.push(stripSeqNumber(String(step.params.label ?? '')));
       continue;
     }
@@ -274,6 +298,66 @@ export function validateStepAgainstContext(
     }
   }
 
+  if (step.moduleId === 'DRAW_ROUND_TANK') {
+    const d = Number(step.params.diameter);
+    const label = String(step.params.label ?? '').trim();
+    const labelHeight = Number(step.params.labelHeight);
+    const layerCheck = checkLayerName(step.params.layer, step.stepId, rules);
+    if (layerCheck) results.push(layerCheck);
+
+    const roundRule = getRule(rules, 'RULE_ROUND_TANK_DIAMETER');
+    const maxDiameter = roundRule?.enabled ? (roundRule.thresholdValue ?? 100000) : 500000;
+
+    if (!Number.isFinite(d) || d <= 0) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: roundRule?.id || 'RULE_ROUND_TANK_DIAMETER',
+        ruleName: roundRule?.name || '圆池直径上限',
+        severity: 'block',
+        field: 'diameter',
+        message: '圆池直径必须为大于 0 的有效数值。',
+      });
+    } else if (roundRule?.enabled && d > maxDiameter) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: roundRule.id,
+        ruleName: roundRule.name,
+        severity: roundRule.severity,
+        field: 'diameter',
+        suggestedValue: maxDiameter,
+        message: `圆池直径 ${d} 图形单位超出总图幅面包络上限 (${maxDiameter})。`,
+      });
+    }
+
+    if (!label) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: textRule?.id || 'RULE_TEXT_GEOMETRY',
+        ruleName: textRule?.name || '工艺注释文本校验',
+        severity: 'block',
+        field: 'label',
+        message: '构筑物名称不得为空（名称随圆池居中标注）。',
+      });
+    } else if (textRule?.enabled && (!Number.isFinite(labelHeight) || labelHeight < 150 || labelHeight > textThreshold)) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: textRule.id,
+        ruleName: textRule.name,
+        severity: textRule.severity,
+        field: 'labelHeight',
+        suggestedValue: Math.min(Math.max(Number.isFinite(labelHeight) ? labelHeight : 300, 150), textThreshold),
+        message: `名称字高 ${labelHeight} 超出总图可读区间 [150, ${textThreshold}]。`,
+      });
+    }
+
+    if (Number.isFinite(d) && d > 0) {
+      const gd = checkGridAlignment(step.stepId, 'diameter', d, rules);
+      if (gd) results.push(gd);
+      // 圆池归一为外接方框，后续标注/中心线沿用同一锚定口径
+      nextPlate = { width: d, height: d, cornerRadius: 0 };
+    }
+  }
+
   if (step.moduleId === 'DRAW_PROCESS_LINE') {
     const x1 = Number(step.params.x1);
     const y1 = Number(step.params.y1);
@@ -403,12 +487,12 @@ export function validatePlanDeterministically(
   totalBlocks: number;
   totalWarnings: number;
 } {
-  const existingPlate = findLatestPlate(currentDoc.entities);
-  let virtualPlate: { width: number; height: number; cornerRadius: number } | null = existingPlate
+  const existingTank = findLatestTank(currentDoc.entities);
+  let virtualPlate: { width: number; height: number; cornerRadius: number } | null = existingTank
     ? {
-        width: existingPlate.width,
-        height: existingPlate.height,
-        cornerRadius: existingPlate.cornerRadius,
+        width: existingTank.width,
+        height: existingTank.height,
+        cornerRadius: existingTank.cornerRadius,
       }
     : null;
 
@@ -486,12 +570,12 @@ export function executePlanStep(
     };
   }
 
-  const latestPlate = findLatestPlate(doc.entities);
-  const virtualPlate = latestPlate
+  const latestTank = findLatestTank(doc.entities);
+  const virtualPlate = latestTank
     ? {
-        width: latestPlate.width,
-        height: latestPlate.height,
-        cornerRadius: latestPlate.cornerRadius,
+        width: latestTank.width,
+        height: latestTank.height,
+        cornerRadius: latestTank.cornerRadius,
       }
     : null;
 
@@ -568,6 +652,42 @@ export function executePlanStep(
     });
     lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_RECTANG" "${x1},${y1}" "${ox + width / 2},${oy + height / 2}") (command "_-LAYER" "_S" "CAD_TEXT" "" "_TEXT" "${ox - estWidth / 2},${oy - labelHeight / 2}" ${labelHeight} "${label}")`;
     summary = `生成工艺构筑物 ${label}（${width}×${height} 图形单位）`;
+  }
+
+  if (step.moduleId === 'DRAW_ROUND_TANK') {
+    const diameter = snap(Number(step.params.diameter));
+    const label = String(step.params.label ?? '').trim();
+    const labelHeight = Number(step.params.labelHeight) || 300;
+    const cx = snap(Number(step.params.offsetX));
+    const cy = snap(Number(step.params.offsetY));
+    const layer = String(step.params.layer || 'CAD_TANK');
+    nextDoc.layers = ensureLayer(nextDoc.layers, layer, 'CONTINUOUS', '#10B981');
+    nextDoc.layers = ensureLayer(nextDoc.layers, 'CAD_TEXT', 'CONTINUOUS', '#94A3B8');
+
+    // 复合产出：圆池（circle，role=tank）+ 居中名称文本（与矩形池同一估算公式）
+    const estWidth = label.length * labelHeight;
+    nextDoc.entities.push({
+      id: `roundtank_${step.stepId}`,
+      kind: 'circle',
+      layer,
+      cx,
+      cy,
+      diameter,
+      role: 'tank',
+      sourceStepId: step.stepId,
+    });
+    nextDoc.entities.push({
+      id: `tanklabel_${step.stepId}`,
+      kind: 'text',
+      layer: 'CAD_TEXT',
+      x: cx - estWidth / 2,
+      y: cy - labelHeight / 2,
+      height: labelHeight,
+      content: label,
+      sourceStepId: step.stepId,
+    });
+    lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_CIRCLE" "${cx},${cy}" "${diameter / 2}") (command "_-LAYER" "_S" "CAD_TEXT" "" "_TEXT" "${cx - estWidth / 2},${cy - labelHeight / 2}" ${labelHeight} "${label}")`;
+    summary = `生成圆池构筑物 ${label}（Ø${diameter} 图形单位）`;
   }
 
   if (step.moduleId === 'DRAW_PROCESS_LINE') {
@@ -664,8 +784,8 @@ export function executePlanStep(
     // K5：给了 target 就按名称定位，找不到即拦截（不回落最新池）
     const target = String(step.params.target ?? '').trim();
     const plate = target
-      ? findPlateByTarget(nextDoc.entities, target)
-      : findLatestPlate(nextDoc.entities);
+      ? findTankByTarget(nextDoc.entities, target)
+      : findLatestTank(nextDoc.entities);
     if (target && !plate) {
       return {
         nextDoc: doc,
@@ -722,8 +842,8 @@ export function executePlanStep(
   if (step.moduleId === 'ADD_LINEAR_DIMENSION') {
     const target = String(step.params.target ?? '').trim();
     const plate = target
-      ? findPlateByTarget(nextDoc.entities, target)
-      : findLatestPlate(nextDoc.entities);
+      ? findTankByTarget(nextDoc.entities, target)
+      : findLatestTank(nextDoc.entities);
     if (target && !plate) {
       return {
         nextDoc: doc,
@@ -750,6 +870,7 @@ export function executePlanStep(
         const x1 = plate.x;
         const x2 = plate.x + plate.width;
         const y = plate.y;
+        const dimLabel = plate.round ? `Ø${plate.width} mm` : `${plate.width} mm`;
         nextDoc.entities.push({
           id: `dim_h_${step.stepId}`,
           kind: 'dimension',
@@ -760,15 +881,16 @@ export function executePlanStep(
           x2,
           y2: y,
           offset,
-          label: `${plate.width} mm`,
+          label: dimLabel,
           sourceStepId: step.stepId,
         });
         lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_DIMLINEAR" "${x1},${y}" "${x2},${y}" "0,${y - offset}")`;
-        summary = `标注水平外廓尺寸 ${plate.width} mm`;
+        summary = `标注水平外廓尺寸 ${dimLabel}`;
       } else {
         const y1 = plate.y;
         const y2 = plate.y + plate.height;
         const x = plate.x + plate.width;
+        const dimLabel = plate.round ? `Ø${plate.height} mm` : `${plate.height} mm`;
         nextDoc.entities.push({
           id: `dim_v_${step.stepId}`,
           kind: 'dimension',
@@ -779,11 +901,11 @@ export function executePlanStep(
           x2: x,
           y2,
           offset,
-          label: `${plate.height} mm`,
+          label: dimLabel,
           sourceStepId: step.stepId,
         });
         lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_DIMLINEAR" "${x},${y1}" "${x},${y2}" "${x + offset},0")`;
-        summary = `标注垂直外廓尺寸 ${plate.height} mm`;
+        summary = `标注垂直外廓尺寸 ${dimLabel}`;
       }
     }
   }

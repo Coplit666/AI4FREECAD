@@ -122,6 +122,50 @@ export const DUP_BASE: PlanStep[] = [
 
 export const EMPTY_BASE: PlanStep[] = [];
 
+/** 圆池序列（M-L）：①调节池（矩形）→ ②二沉池（圆池 Ø6000）→ ③排放口（矩形） */
+export const ROUND_BASE: PlanStep[] = [
+  {
+    stepId: 'step_1',
+    moduleId: 'DRAW_PROCESS_TANK',
+    rationale: '①调节池',
+    enabled: true,
+    params: { width: 6000, height: 4000, label: '①调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK' },
+    status: 'pending',
+  },
+  {
+    stepId: 'step_2',
+    moduleId: 'DRAW_PROCESS_LINE',
+    rationale: '①调节池 → ②二沉池',
+    enabled: true,
+    params: { x1: 3000, y1: 0, x2: 12000, y2: 0, layer: 'CAD_PIPE' },
+    status: 'pending',
+  },
+  {
+    stepId: 'step_3',
+    moduleId: 'DRAW_ROUND_TANK',
+    rationale: '②二沉池（圆池）',
+    enabled: true,
+    params: { diameter: 6000, label: '②二沉池', labelHeight: 300, offsetX: 15000, offsetY: 0, layer: 'CAD_TANK' },
+    status: 'pending',
+  },
+  {
+    stepId: 'step_4',
+    moduleId: 'DRAW_PROCESS_LINE',
+    rationale: '②二沉池 → ③排放口',
+    enabled: true,
+    params: { x1: 18000, y1: 0, x2: 21000, y2: 0, layer: 'CAD_PIPE' },
+    status: 'pending',
+  },
+  {
+    stepId: 'step_5',
+    moduleId: 'DRAW_PROCESS_TANK',
+    rationale: '③排放口',
+    enabled: true,
+    params: { width: 6000, height: 4000, label: '③排放口', labelHeight: 300, offsetX: 24000, offsetY: 0, layer: 'CAD_TANK' },
+    status: 'pending',
+  },
+];
+
 // ---- 语料本体 ----
 
 export const SKELETON_EDIT_CORPUS: EditCorpusCase[] = [
@@ -464,5 +508,67 @@ export const SKELETON_EDIT_CORPUS: EditCorpusCase[] = [
     prompt: '把调节池的宽度改成 8000',
     expect: { kind: 'refused', reason: 'empty-plan' },
     note: '空计划无可编辑对象 → 拒绝',
+  },
+  {
+    id: 'K1-23',
+    base: ROUND_BASE,
+    prompt: '把二沉池直径改成 12000',
+    expect: {
+      kind: 'applied',
+      overrides: { step_2: { x2: 9000 }, step_3: { diameter: 12000 }, step_4: { x1: 21000 } },
+      opKinds: ['resize', 'relink'],
+    },
+    note: '圆池直径改写（M-L）：圆池几何归一为外接方框，前后连接线按新圆缘重连',
+  },
+  {
+    id: 'K1-24',
+    base: ROUND_BASE,
+    prompt: '在二沉池后面加一个圆形浓缩池',
+    expect: {
+      kind: 'applied',
+      insertAfter: {
+        after: 'step_4',
+        steps: [
+          {
+            stepId: 'edit_tank_1',
+            moduleId: 'DRAW_ROUND_TANK',
+            params: {
+              diameter: 6000,
+              label: '③浓缩池',
+              labelHeight: 300,
+              offsetX: 24000,
+              offsetY: 0,
+              layer: 'CAD_TANK',
+            },
+          },
+          {
+            stepId: 'edit_link_1',
+            moduleId: 'DRAW_PROCESS_LINE',
+            params: { x1: 27000, y1: 0, x2: 30000, y2: 0, layer: 'CAD_PIPE' },
+          },
+        ],
+      },
+      overrides: { step_5: { offsetX: 33000, label: '④排放口' } },
+      opKinds: ['relocate', 'insert', 'renumber'],
+    },
+    note: '插入圆池：圆形前缀判定 + 直径缺省 6000；后续池让位并编号顺延',
+  },
+  {
+    id: 'K1-25',
+    base: ROUND_BASE,
+    prompt: '把二沉池右移 2000',
+    expect: {
+      kind: 'applied',
+      overrides: { step_2: { x2: 14000 }, step_3: { offsetX: 17000 }, step_4: { x1: 20000 } },
+      opKinds: ['relocate', 'relink'],
+    },
+    note: '圆池移位：连接线按新圆缘重连（圆池无宽高口径，边界点 = 圆心 ± 半径）',
+  },
+  {
+    id: 'K1-26',
+    base: ROUND_BASE,
+    prompt: '把调节池直径改成 12000',
+    expect: { kind: 'refused', reason: 'unsupported' },
+    note: '口径错配：矩形池没有直径 → 拒绝（不猜）',
   },
 ];

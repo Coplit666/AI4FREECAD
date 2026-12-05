@@ -247,12 +247,13 @@ function buildModifications(
     after: entitySummary(a),
     delta: entityDelta(b, a) || '几何参数变化',
   }));
-  const plateIdx = rows.findIndex((r) => r.kind === 'plate');
+  // 池体（矩形池 plate / 圆池 circle）改了而名称文本只是跟随移动时并成一行
+  const shapeIdx = rows.findIndex((r) => r.kind === 'plate' || r.kind === 'circle');
   const textIdx = rows.findIndex((r) => r.kind === 'text');
-  if (plateIdx >= 0 && textIdx >= 0) {
+  if (shapeIdx >= 0 && textIdx >= 0) {
     const textPair = pairs[textIdx];
     if (textPair.b.kind === 'text' && textPair.a.kind === 'text' && textPair.b.content === textPair.a.content) {
-      rows[plateIdx].delta = `${rows[plateIdx].delta}；名称文本跟随移动（内容未变）`;
+      rows[shapeIdx].delta = `${rows[shapeIdx].delta}；名称文本跟随移动（内容未变）`;
       rows.splice(textIdx, 1);
     }
   }

@@ -30,7 +30,11 @@ export function describeEntity(e: CadEntity): string {
             ? '沉头孔(沉头面)'
             : e.role === 'counterbore_pilot'
               ? '沉头孔(通孔)'
-              : '安装孔';
+              : e.role === 'tank'
+                ? '圆池'
+                : e.role === 'imported'
+                  ? '圆'
+                  : '安装孔';
       return `${roleLabel} Ø${e.diameter} mm @ (${e.cx}, ${e.cy})`;
     }
     case 'slot':
