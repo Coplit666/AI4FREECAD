@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { AuditExportView } from './components/AuditExportView';
 import { CadViewport } from './components/CadViewport';
+import { FlowStrip } from './components/FlowStrip';
 import { ModuleCatalogView } from './components/ModuleCatalogView';
 import { PlanBuilderPanel } from './components/PlanBuilderPanel';
 import { RulesEngineView } from './components/RulesEngineView';
@@ -48,6 +49,12 @@ import {
   shouldAnnouncePlanDirty,
 } from './core/planEditState';
 import { clearSession, loadSession, saveSession } from './core/persistence';
+
+/** A2-1：控制台卡片/区块标题/次级按钮的复用类名（收敛重复的 slate 样式，不新造 @theme token） */
+const CARD = 'bg-white border border-slate-200 rounded-xl';
+const SECTION_HEAD = 'font-display text-sm font-semibold text-slate-900';
+const BTN_GHOST =
+  'px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap';
 
 function buildStepsFromPreset(preset: CadPreset): PlanStep[] {
   return preset.steps.map((s, idx) => ({
@@ -110,6 +117,10 @@ export default function App() {
   );
   /** G4：本次计划是否骨架 miss（字符串=原因，LLM 兜底）；null = 骨架命中或未规划 */
   const [skeletonMiss, setSkeletonMiss] = useState<string | null>(null);;
+  /** A1-4：当前计划来源（解析结果卡徽标口径——"零 LLM 与否"必须一眼可见）；恢复会话时来源不可考 = null */
+  const [planSource, setPlanSource] = useState<'preset' | 'skeleton' | 'edit' | 'llm' | null>(
+    saved ? null : 'preset'
+  );
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
@@ -123,6 +134,8 @@ export default function App() {
     text: string;
   } | null>(null);
   const [rulesNote, setRulesNote] = useState<string | null>(null);
+  /** A2-3：指令输出流折叠（视口是视觉主体，指令流默认收起一档） */
+  const [showCommands, setShowCommands] = useState<boolean>(true);
   /** K0-2：计划与当前图纸是否脱钩（true = 视口保留上次提交图纸作为改前基线） */
   const [planDirty, setPlanDirty] = useState<boolean>(false);
   /** K3：确定性编辑被拒（原因 + 候选池名；候选可点击填入提示词） */
@@ -226,6 +239,7 @@ export default function App() {
       const ir = data.ir as { layers: CadLayer[]; entities: CadEntity[] };
       setDoc({ layers: ir.layers, entities: ir.entities, commandLog: [], executedStepIds: [] });
       setSteps([]);
+      setPlanSource(null);
       setPlanDirty(false);
       const un = (data.report?.unrecognized ?? []) as Array<{ type: string; layer: string; count: number }>;
       const unCount = un.reduce((n: number, u) => n + u.count, 0);
@@ -256,6 +270,9 @@ export default function App() {
   const handleLoadPreset = (preset: CadPreset) => {
     setPrompt(preset.prompt);
     setAiError(null);
+    setEditRefusal(null);
+    setSkeletonMiss(null);
+    setPlanSource('preset');
     setIntentSummary(`已载入工程预设「${preset.title}」— 可直接修改模块参数或执行校验。`);
     const nextSteps = buildStepsFromPreset(preset);
     const hadDrawing = doc.entities.length > 0;
@@ -299,6 +316,8 @@ export default function App() {
         const missHint = data?.skeletonMiss
           ? `确定性骨架未命中（${data.skeletonMiss}）：${SKELETON_MISS_HINTS[data.skeletonMiss] ?? data.skeletonMiss}。`
           : '';
+        // A1-4：错误卡互斥——规划失败时不能让上一轮的"编辑被拒"红卡同屏
+        setEditRefusal(null);
         setAiError(`${missHint}${data?.error || 'AI 规划服务响应异常，请检查输入或稍后重试。'}`);
         return;
       }
@@ -347,6 +366,7 @@ export default function App() {
         );
         setSkeletonMiss(null);
         setEditRefusal(null);
+        setPlanSource('edit');
         setIntentSummary(edit.summary);
         setSteps(editedSteps);
         markPlanEdited();
@@ -364,6 +384,7 @@ export default function App() {
 
       setEditRefusal(null);
       setSkeletonMiss(data.skeleton === false ? data.skeletonMiss ?? 'unknown' : null);
+      setPlanSource(data.skeleton === false ? 'llm' : 'skeleton');
 
       const nextSteps: PlanStep[] = (data.steps || []).map(
         (
@@ -392,6 +413,8 @@ export default function App() {
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '网络请求失败';
+      // A1-4：错误卡互斥——网络失败时清掉上一轮的"编辑被拒"红卡
+      setEditRefusal(null);
       setAiError(`无法连接到规划服务：${msg}`);
     } finally {
       setIsGenerating(false);
@@ -658,7 +681,7 @@ export default function App() {
         {activeTab === 'console' && (
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-5 flex flex-col gap-5">
             {/* Deterministic Execution Control Toolbar */}
-            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+            <div className={`${CARD} px-4 py-3 flex flex-wrap items-center justify-between gap-4`}>
               <div className="flex flex-wrap items-center gap-3 min-w-0">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                   <ShieldCheck
@@ -670,18 +693,6 @@ export default function App() {
                   {validation.totalBlocks > 0
                     ? `${validation.totalBlocks} 项阻断`
                     : '全部校验通过'}
-                </span>
-                <span aria-hidden="true" className="text-slate-300">
-                  |
-                </span>
-                <span className="text-xs text-slate-600 tabular-nums">
-                  已执行 {doc.executedStepIds.length} / {steps.filter((s) => s.enabled).length} 步
-                </span>
-                <span aria-hidden="true" className="text-slate-300">
-                  |
-                </span>
-                <span className="text-xs text-slate-600 tabular-nums">
-                  几何实体 {doc.entities.length} 个
                 </span>
               </div>
 
@@ -700,16 +711,12 @@ export default function App() {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isLoadingDxf}
-                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-40 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className={`${BTN_GHOST} disabled:opacity-40`}
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                   {isLoadingDxf ? '装载中…' : '装载 DXF'}
                 </button>
-                <button
-                  type="button"
-                  onClick={handleResetCanvas}
-                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
+                <button type="button" onClick={handleResetCanvas} className={BTN_GHOST}>
                   <Trash2 className="w-3.5 h-3.5" />
                   清空画布
                 </button>
@@ -717,7 +724,7 @@ export default function App() {
                   type="button"
                   onClick={handleResetSession}
                   title="清空持久会话并恢复初始演示方案（刷新页面）"
-                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className={BTN_GHOST}
                 >
                   <Eraser className="w-3.5 h-3.5" />
                   重置会话
@@ -742,6 +749,19 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {/* A1-1：出图链路流程条（输入→计划→门禁→执行→图纸→导出，全派生量） */}
+            <FlowStrip
+              prompt={prompt}
+              stepCount={steps.length}
+              enabledStepCount={steps.filter((s) => s.enabled).length}
+              totalBlocks={validation.totalBlocks}
+              totalWarnings={validation.totalWarnings}
+              executedStepCount={doc.executedStepIds.length}
+              entityCount={doc.entities.length}
+              layerCount={doc.layers.length}
+              planDirty={planDirty}
+            />
 
             {rulesNote && (
               <div
@@ -827,17 +847,21 @@ export default function App() {
                 editRefusal={editRefusal}
                 onDismissEditRefusal={() => setEditRefusal(null)}
                 highlightStepIds={highlightStepIds}
+                planSource={planSource}
               />
 
-              <div className="flex-1 min-w-0 w-full flex flex-col gap-5">
-                <CadViewport doc={doc} onToggleLayer={handleToggleLayer} />
+              {/* A2-3：右栏随左栏滚动吸顶（视口是视觉主体）；超高时内部滚动，保证指令流不被截断 */}
+              <div className="flex-1 min-w-0 w-full flex flex-col gap-5 lg:sticky lg:top-14 lg:self-start lg:max-h-[calc(100vh-3.5rem)] lg:overflow-y-auto">
+                <CadViewport
+                  doc={doc}
+                  onToggleLayer={handleToggleLayer}
+                  baselineStale={planDirty}
+                />
 
                 {/* Deterministic Command Output Preview */}
-                <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <section className={`${CARD} overflow-hidden`}>
                   <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
-                    <h2 className="font-display text-sm font-semibold text-slate-900">
-                      确定性 CAD 指令输出流
-                    </h2>
+                    <h2 className={SECTION_HEAD}>确定性 CAD 指令输出流</h2>
                     <div className="flex items-center gap-3">
                       <span className="text-xs text-slate-500 tabular-nums">
                         已编译 {doc.commandLog.length} 条指令
@@ -852,14 +876,22 @@ export default function App() {
                           撤销上次执行
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setShowCommands((prev) => !prev)}
+                        aria-expanded={showCommands}
+                        className="text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                      >
+                        {showCommands ? '收起' : '展开'}
+                      </button>
                     </div>
                   </div>
-                  {doc.commandLog.length === 0 ? (
+                  {!showCommands ? null : doc.commandLog.length === 0 ? (
                     <div className="p-4 text-xs text-slate-500">
                       尚无已编译指令。当计划通过确定性规则校验并执行后，将在此输出标准 AutoLISP 指令流。
                     </div>
                   ) : (
-                    <ul className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                    <ul className="divide-y divide-slate-100 max-h-40 overflow-y-auto">
                       {doc.commandLog.map((cmd, idx) => (
                         <li
                           key={cmd.id}

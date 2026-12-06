@@ -1,0 +1,490 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-06T04:40:17.218Z",
+    "engine": "ai4cad-command-center@0.1.0",
+    "sessionVersion": 8,
+    "unit": "调节池",
+    "prompt": "画一个 8000x5000 的调节池，生成中心线，水平外廓标注，垂直高度标注，标高 EL+4.50，标注 '调节池 8000×5000' 在 (0, 6500)。",
+    "rulesCount": 13,
+    "rulesDigest": "86c18a9b7a38409f4d7908c35dbf4eceefd239c50631ede6168d9494e3867c18",
+    "irSha256": "38141d3c10caa295bbe15de131085016575129bd2784556870188e2e2722a8b7"
+  },
+  "plan": {
+    "intentSummary": "确定性解析（零 LLM 调用）：构筑物 调节池 8000×5000，标高 EL+4.500 @ x=2000，注释 \"调节池 8000×5000\"，中心线，垂直标注，水平标注",
+    "stepCount": 6,
+    "steps": [
+      {
+        "stepId": "unit_step_1",
+        "moduleId": "DRAW_PROCESS_TANK",
+        "name": "工艺构筑物（池体框+名称）",
+        "label": "池体框 + 名称",
+        "rationale": "工艺构筑物 调节池（确定性解析）",
+        "meta": "调节池 · 8000×5000",
+        "params": {
+          "width": 8000,
+          "height": 5000,
+          "label": "调节池",
+          "labelHeight": 300,
+          "offsetX": 0,
+          "offsetY": 0,
+          "layer": "CAD_TANK"
+        }
+      },
+      {
+        "stepId": "unit_step_2",
+        "moduleId": "ADD_ELEVATION_MARK",
+        "name": "标高符号（▽+标高线+数值）",
+        "label": "标高符号 ▽ + EL 数值",
+        "rationale": "标高符号 EL+4.500（确定性解析）",
+        "meta": "EL+4.5",
+        "params": {
+          "value": 4.5,
+          "x": 2000,
+          "layer": "CAD_ELEV"
+        }
+      },
+      {
+        "stepId": "unit_step_3",
+        "moduleId": "ADD_TEXT_NOTE",
+        "name": "工艺注释文本",
+        "label": "注释文本",
+        "rationale": "工艺注释文本 \"调节池 8000×5000\"（确定性解析）",
+        "meta": "\"调节池 8000×5000\"",
+        "params": {
+          "content": "调节池 8000×5000",
+          "x": 0,
+          "y": 6500,
+          "height": 300,
+          "layer": "CAD_TEXT"
+        }
+      },
+      {
+        "stepId": "unit_step_4",
+        "moduleId": "ADD_CENTERLINES",
+        "name": "对称基准中心线",
+        "label": "对称中心线",
+        "rationale": "生成基准构筑物双向对称中心线（确定性解析）",
+        "meta": "最新基准构筑物",
+        "params": {
+          "overhang": 500,
+          "layer": "CAD_CENTER"
+        }
+      },
+      {
+        "stepId": "unit_step_5",
+        "moduleId": "ADD_LINEAR_DIMENSION",
+        "name": "线性工程尺寸标注",
+        "label": "垂直尺寸标注",
+        "rationale": "标注垂直方向总高尺寸（确定性解析）",
+        "meta": "最新基准构筑物 · vertical",
+        "params": {
+          "axis": "vertical",
+          "offset": 1000,
+          "layer": "CAD_DIM"
+        }
+      },
+      {
+        "stepId": "unit_step_6",
+        "moduleId": "ADD_LINEAR_DIMENSION",
+        "name": "线性工程尺寸标注",
+        "label": "水平尺寸标注",
+        "rationale": "标注水平方向总长尺寸（确定性解析）",
+        "meta": "最新基准构筑物 · horizontal",
+        "params": {
+          "axis": "horizontal",
+          "offset": 1000,
+          "layer": "CAD_DIM"
+        }
+      }
+    ]
+  },
+  "gate": {
+    "totalBlocks": 0,
+    "totalWarnings": 0
+  },
+  "exec": {
+    "executedSteps": 6,
+    "entityCount": 10,
+    "layerCount": 8,
+    "layers": [
+      {
+        "name": "CAD_TANK",
+        "color": "#10B981",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_PIPE",
+        "color": "#22D3EE",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_TEXT",
+        "color": "#94A3B8",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_CENTER",
+        "color": "#FB7185",
+        "lineType": "CENTER",
+        "visible": true
+      },
+      {
+        "name": "CAD_DIM",
+        "color": "#FBBF24",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_ELEV",
+        "color": "#FBBF24",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_SITE",
+        "color": "#A78BFA",
+        "lineType": "DASHED",
+        "visible": true
+      },
+      {
+        "name": "CAD_ROAD",
+        "color": "#F59E0B",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      }
+    ],
+    "entities": [
+      {
+        "id": "tank_unit_step_1",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": -4000,
+        "y": -2500,
+        "width": 8000,
+        "height": 5000,
+        "cornerRadius": 0,
+        "sourceStepId": "unit_step_1"
+      },
+      {
+        "id": "tanklabel_unit_step_1",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": -450,
+        "y": -150,
+        "height": 300,
+        "content": "调节池",
+        "sourceStepId": "unit_step_1"
+      },
+      {
+        "id": "elevtri_unit_step_2",
+        "kind": "arrow",
+        "layer": "CAD_ELEV",
+        "x": 2000,
+        "y": 4500,
+        "size": 200,
+        "direction": "down",
+        "sourceStepId": "unit_step_2"
+      },
+      {
+        "id": "elevline_unit_step_2",
+        "kind": "line",
+        "layer": "CAD_ELEV",
+        "x1": 1800,
+        "y1": 4500,
+        "x2": 2900,
+        "y2": 4500,
+        "sourceStepId": "unit_step_2"
+      },
+      {
+        "id": "elevtext_unit_step_2",
+        "kind": "text",
+        "layer": "CAD_ELEV",
+        "x": 3000,
+        "y": 4600,
+        "height": 250,
+        "content": "EL+4.500",
+        "sourceStepId": "unit_step_2"
+      },
+      {
+        "id": "text_unit_step_3",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 0,
+        "y": 6500,
+        "height": 300,
+        "content": "调节池 8000×5000",
+        "sourceStepId": "unit_step_3"
+      },
+      {
+        "id": "cl_h_unit_step_4",
+        "kind": "centerline",
+        "layer": "CAD_CENTER",
+        "x1": -4500,
+        "y1": 0,
+        "x2": 4500,
+        "y2": 0,
+        "sourceStepId": "unit_step_4"
+      },
+      {
+        "id": "cl_v_unit_step_4",
+        "kind": "centerline",
+        "layer": "CAD_CENTER",
+        "x1": 0,
+        "y1": -3000,
+        "x2": 0,
+        "y2": 3000,
+        "sourceStepId": "unit_step_4"
+      },
+      {
+        "id": "dim_v_unit_step_5",
+        "kind": "dimension",
+        "layer": "CAD_DIM",
+        "axis": "vertical",
+        "x1": 4000,
+        "y1": -2500,
+        "x2": 4000,
+        "y2": 2500,
+        "offset": 1000,
+        "label": "5000 mm",
+        "sourceStepId": "unit_step_5"
+      },
+      {
+        "id": "dim_h_unit_step_6",
+        "kind": "dimension",
+        "layer": "CAD_DIM",
+        "axis": "horizontal",
+        "x1": -4000,
+        "y1": -2500,
+        "x2": 4000,
+        "y2": -2500,
+        "offset": 1000,
+        "label": "8000 mm",
+        "sourceStepId": "unit_step_6"
+      }
+    ],
+    "commandLog": [
+      {
+        "moduleId": "DRAW_PROCESS_TANK",
+        "summary": "生成工艺构筑物 调节池（8000×5000 图形单位）",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TANK\" \"\" \"_RECTANG\" \"-4000,-2500\" \"4000,2500\") (command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"-450,-150\" 300 \"调节池\")"
+      },
+      {
+        "moduleId": "ADD_ELEVATION_MARK",
+        "summary": "生成标高符号 EL+4.500 @ (2000, 4500)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_ELEV\" \"\") (command \"_PLINE\" \"2000,4500\" \"1900,4700\" \"2100,4700\" \"_C\" \"\") (command \"_LINE\" \"2000,4500\" \"2900,4500\" \"\") (command \"_TEXT\" \"3000,4600\" 250 \"EL+4.500\")"
+      },
+      {
+        "moduleId": "ADD_TEXT_NOTE",
+        "summary": "生成工艺注释文本 \"调节池 8000×5000\" @ (0, 6500)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"0,6500\" 300 \"调节池 8000×5000\")"
+      },
+      {
+        "moduleId": "ADD_CENTERLINES",
+        "summary": "生成双向对称中心线 (外延 500 图形单位)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_CENTER\" \"\" \"_LINE\" \"-4500,0\" \"4500,0\" \"\" \"_LINE\" \"0,-3000\" \"0,3000\" \"\")"
+      },
+      {
+        "moduleId": "ADD_LINEAR_DIMENSION",
+        "summary": "标注垂直外廓尺寸 5000 mm",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_DIM\" \"\" \"_DIMLINEAR\" \"4000,-2500\" \"4000,2500\" \"5000,0\")"
+      },
+      {
+        "moduleId": "ADD_LINEAR_DIMENSION",
+        "summary": "标注水平外廓尺寸 8000 mm",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_DIM\" \"\" \"_DIMLINEAR\" \"-4000,-2500\" \"4000,-2500\" \"0,-3500\")"
+      }
+    ],
+    "bounds": {
+      "minX": -4500,
+      "minY": -3500,
+      "maxX": 5000,
+      "maxY": 6800
+    },
+    "grid": {
+      "pitch": 5000,
+      "minor": 1000
+    },
+    "canvas": {
+      "w": 1316,
+      "h": 592
+    }
+  },
+  "camera": {
+    "home": {
+      "cx": 250,
+      "cy": 1650,
+      "w": 27257.88288288288,
+      "h": 12261.904761904761,
+      "bounds": {
+        "minX": -4500,
+        "minY": -3500,
+        "maxX": 5000,
+        "maxY": 6800
+      },
+      "viewBox": "-13378.94144144144 -7780.952380952381 27257.88288288288 12261.904761904761"
+    },
+    "items": [
+      {
+        "stepIndex": 1,
+        "stepId": "unit_step_1",
+        "moduleId": "DRAW_PROCESS_TANK",
+        "label": "池体框 + 名称",
+        "entityIndexes": [
+          0,
+          1
+        ],
+        "frame": {
+          "cx": 0,
+          "cy": 0,
+          "w": 14624.822190611663,
+          "h": 6578.9473684210525,
+          "bounds": {
+            "minX": -4000,
+            "minY": -2500,
+            "maxX": 4000,
+            "maxY": 2500
+          }
+        }
+      },
+      {
+        "stepIndex": 2,
+        "stepId": "unit_step_2",
+        "moduleId": "ADD_ELEVATION_MARK",
+        "label": "标高符号 ▽ + EL 数值",
+        "entityIndexes": [
+          2,
+          3,
+          4
+        ],
+        "frame": {
+          "cx": 3400,
+          "cy": 3675,
+          "w": 9540.259009009007,
+          "h": 4291.666666666666,
+          "bounds": {
+            "minX": 1800,
+            "minY": 2500,
+            "maxX": 5000,
+            "maxY": 4850
+          }
+        }
+      },
+      {
+        "stepIndex": 3,
+        "stepId": "unit_step_3",
+        "moduleId": "ADD_TEXT_NOTE",
+        "label": "注释文本",
+        "entityIndexes": [
+          5
+        ],
+        "frame": {
+          "cx": 1950,
+          "cy": 4650,
+          "w": 12577.34708392603,
+          "h": 5657.894736842105,
+          "bounds": {
+            "minX": 0,
+            "minY": 2500,
+            "maxX": 3900,
+            "maxY": 6800
+          }
+        }
+      },
+      {
+        "stepIndex": 4,
+        "stepId": "unit_step_4",
+        "moduleId": "ADD_CENTERLINES",
+        "label": "对称中心线",
+        "entityIndexes": [
+          6,
+          7
+        ],
+        "frame": {
+          "cx": 0,
+          "cy": 0,
+          "w": 17549.786628733997,
+          "h": 7894.736842105263,
+          "bounds": {
+            "minX": -4500,
+            "minY": -3000,
+            "maxX": 4500,
+            "maxY": 3000
+          }
+        }
+      },
+      {
+        "stepIndex": 5,
+        "stepId": "unit_step_5",
+        "moduleId": "ADD_LINEAR_DIMENSION",
+        "label": "垂直尺寸标注",
+        "entityIndexes": [
+          8
+        ],
+        "frame": {
+          "cx": 4500,
+          "cy": 0,
+          "w": 14624.822190611663,
+          "h": 6578.9473684210525,
+          "bounds": {
+            "minX": 4000,
+            "minY": -2500,
+            "maxX": 5000,
+            "maxY": 2500
+          }
+        }
+      },
+      {
+        "stepIndex": 6,
+        "stepId": "unit_step_6",
+        "moduleId": "ADD_LINEAR_DIMENSION",
+        "label": "水平尺寸标注",
+        "entityIndexes": [
+          9
+        ],
+        "frame": {
+          "cx": 0,
+          "cy": -3000,
+          "w": 10526.315789473683,
+          "h": 4735.242361222205,
+          "bounds": {
+            "minX": -4000,
+            "minY": -3500,
+            "maxX": 4000,
+            "maxY": -2500
+          }
+        }
+      }
+    ]
+  },
+  "dxf": {
+    "status": "green",
+    "ir": {
+      "entities": 10,
+      "layers": 8,
+      "census": {
+        "arrow": 1,
+        "centerline": 2,
+        "dimension": 2,
+        "line": 1,
+        "plate": 1,
+        "text": 3
+      },
+      "sha256": "38141d3c10caa295bbe15de131085016575129bd2784556870188e2e2722a8b7"
+    },
+    "dxf": {
+      "entities": 10
+    },
+    "reconcile": {
+      "status": "green",
+      "ir_total": 10,
+      "dxf_total": 10,
+      "matched": 10,
+      "missing": [],
+      "extra": [],
+      "notes": []
+    }
+  }
+}

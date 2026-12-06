@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI4CAD Command Center · 工艺单元主项演示（离线单文件）</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{
+  --bg:#f8fafc; --card:#fff; --line:#e2e8f0; --line2:#cbd5e1;
+  --ink:#0f172a; --mut:#64748b; --faint:#94a3b8;
+  --blue:#2563eb; --blue-bg:#eff6ff; --blue-line:#bfdbfe;
+  --ok:#059669; --ok-bg:#ecfdf5; --ok-line:#a7f3d0;
+  --bad:#dc2626; --bad-bg:#fef2f2; --bad-line:#fecaca;
+  --canvas:#020617;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#0b1120;overflow:hidden}
+body{font-family:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5}
+.mono{font-family:"JetBrains Mono","Cascadia Mono",Consolas,"Courier New",monospace}
+b{font-weight:600}
+ol{list-style:none}
+
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(var(--k,1));transform-origin:center center;background:var(--bg);display:grid;grid-template-rows:60px 56px 68px 1fr 104px;gap:12px;padding:16px;overflow:hidden}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.pad{padding:14px}
+.h{display:flex;align-items:center;justify-content:space-between;gap:10px;height:26px}
+.h>b{font-size:16px;font-weight:600}
+.hint{color:var(--mut);font-size:12px}
+.cnt{color:var(--mut);font-size:12px;font-variant-numeric:tabular-nums}
+.btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border:1px solid var(--line2);border-radius:9px;background:#fff;color:#334155;font-size:13px;font-weight:500;white-space:nowrap}
+.btn.sm{height:28px;padding:0 11px;font-size:12px}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.btn.press,.tab.press{outline:3px solid var(--blue);outline-offset:2px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:#fff;color:#334155;font-size:12px;white-space:nowrap}
+.chip i{width:9px;height:9px;border-radius:2px;display:inline-block}
+
+/* ---- 顶栏 ---- */
+#topbar{grid-row:1;display:flex;align-items:center;justify-content:space-between;gap:28px;padding:0 20px;background:#fff;border:1px solid var(--line);border-radius:14px}
+#topbar .brand{font-size:18px;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+#topbar nav{display:flex;align-items:center;gap:30px;height:100%}
+.tab{position:relative;display:inline-flex;align-items:center;height:100%;font-size:15px;font-weight:500;color:var(--mut);white-space:nowrap}
+.tab.on{color:var(--blue)}
+.tab.on::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--blue)}
+#topbar .export{height:36px;padding:0 16px;border-radius:9px;background:#0f172a;color:#fff;font-size:13px;font-weight:600;display:inline-flex;align-items:center;white-space:nowrap}
+
+/* ---- 工具条 ---- */
+#toolbar{grid-row:2;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:0 20px}
+.gate{display:inline-flex;align-items:center;gap:9px;font-size:14px;font-weight:600;white-space:nowrap}
+.gate .dot{width:10px;height:10px;border-radius:50%;background:var(--ok)}
+.btns{display:flex;align-items:center;gap:10px}
+
+/* ---- 流程条 ---- */
+#flow{grid-row:3;display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.seg{display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:#f8fafc;min-width:0}
+.seg .no{font-family:"JetBrains Mono",Consolas,monospace;font-size:12px;color:var(--faint)}
+.seg .tt{font-size:14px;font-weight:600}
+.seg .dd{font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seg.t-done{background:var(--ok-bg);border-color:var(--ok-line)}
+.seg.t-done .dd{color:#065f46}
+
+/* ---- 主区 ---- */
+#main{grid-row:4;display:grid;grid-template-columns:560px 1fr;gap:12px;min-height:0}
+#left{display:flex;flex-direction:column;gap:12px;min-height:0}
+#right{display:flex;flex-direction:column;gap:12px;min-height:0}
+#right.dim{opacity:.35}
+
+#card01{flex:0 0 auto;display:flex;flex-direction:column;gap:10px}
+#card01.focus{outline:3px solid var(--blue);outline-offset:2px}
+.presets{display:flex;align-items:center;gap:7px;height:30px;overflow:hidden}
+.prompt{height:64px;padding:8px 12px;border:1px solid var(--line2);border-radius:9px;background:#fff;font-size:14px;line-height:19px;white-space:pre-wrap;overflow:hidden}
+.caret{display:inline-block;width:2px;height:15px;background:var(--blue);vertical-align:-2px;margin-left:1px}
+.act{display:flex;align-items:center;justify-content:space-between;gap:12px;height:36px}
+.result{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:#f8fafc;font-size:13px;color:#334155}
+.rh{display:flex;align-items:center;gap:9px}
+.badge{display:inline-flex;align-items:center;height:22px;padding:0 9px;border:1px solid var(--ok-line);border-radius:6px;background:var(--ok-bg);color:#065f46;font-size:12px;font-weight:600;white-space:nowrap}
+.dg{color:var(--mut);font-family:"JetBrains Mono",Consolas,monospace;font-size:12px}
+
+#card02{flex:0 0 auto;display:flex;flex-direction:column;gap:8px}
+.steps{display:flex;flex-direction:column;gap:2px}
+.step{display:flex;align-items:center;gap:10px;height:29px;padding:0 8px;border:1px solid transparent;border-radius:8px;font-size:13px;white-space:nowrap;overflow:hidden}
+.step .idx{font-family:"JetBrains Mono",Consolas,monospace;font-size:12px;color:var(--faint);width:20px;flex:0 0 20px}
+.step .nm{font-weight:600;flex:0 0 auto}
+.step .mt{color:var(--mut);font-size:12px;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;text-align:right}
+.step.on{background:var(--blue-bg);border-color:var(--blue-line)}
+.step.done .idx{color:var(--ok)}
+
+#card03{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.cmdh{display:flex;align-items:center;justify-content:space-between;gap:12px;height:34px;padding:0 14px;border-bottom:1px solid var(--line)}
+.cmdh>b{font-size:14px;font-weight:600}
+.cmds{flex:1 1 auto;min-height:0;overflow:hidden;padding:8px 14px;display:flex;flex-direction:column;gap:4px}
+.cmd{display:flex;align-items:center;gap:9px;font-size:12px;white-space:nowrap;overflow:hidden}
+.cmd .ci{font-family:"JetBrains Mono",Consolas,monospace;color:var(--faint);flex:0 0 20px}
+.cmd .cs{font-weight:600;flex:0 0 auto}
+.cmd code{font-family:"JetBrains Mono",Consolas,monospace;color:var(--mut);overflow:hidden;text-overflow:ellipsis}
+
+/* ---- 视口 ---- */
+#vp{flex:1 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.vph{display:flex;align-items:center;gap:14px;height:48px;padding:0 18px;border-bottom:1px solid var(--line)}
+.vph>b{font-size:16px;font-weight:600;white-space:nowrap}
+.vph .sp{flex:1}
+.layers{display:flex;align-items:center;gap:7px;height:38px;padding:0 18px;background:#f8fafc;border-bottom:1px solid var(--line);overflow:hidden}
+.layers .ll{color:var(--mut);font-size:12px;margin-right:3px;white-space:nowrap}
+.canvas{position:relative;width:1316px;height:592px;background:var(--canvas);overflow:hidden}
+.canvas svg{display:block;width:1316px;height:592px}
+.canvas .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.canvas .empty>div{max-width:520px;padding:18px 22px;border:1px solid #334155;border-radius:10px;background:rgba(15,23,42,.92);color:#e2e8f0;text-align:center;font-size:14px;line-height:1.7}
+.hud{position:absolute;left:14px;top:14px;height:30px;padding:0 12px;display:inline-flex;align-items:center;gap:8px;border:1px solid #334155;border-radius:8px;background:rgba(15,23,42,.9);color:#e2e8f0;font-size:13px;white-space:nowrap}
+.hud b{color:#60a5fa}
+.toast{position:absolute;right:14px;top:14px;height:30px;padding:0 12px;display:inline-flex;align-items:center;border:1px solid var(--ok-line);border-radius:8px;background:rgba(6,78,59,.92);color:#a7f3d0;font-size:13px;font-weight:600;white-space:nowrap}
+.deliver{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+.deliver .t{color:var(--mut);font-size:12px;white-space:nowrap}
+.deliver .chip{height:24px;padding:0 8px;font-size:11px}
+.deliver .ok{background:var(--ok-bg);border-color:var(--ok-line);color:#065f46;font-weight:600}
+.deliver .chips{display:flex;align-items:center;gap:6px}
+.vps{display:flex;align-items:center;justify-content:space-between;gap:14px;height:34px;padding:0 18px;background:#f8fafc;border-top:1px solid var(--line);font-size:12px;color:var(--mut)}
+
+/* ---- 底栏 ---- */
+#bar{grid-row:5;display:flex;flex-direction:column;justify-content:space-between;gap:8px;padding:12px 20px;background:#0f172a;border-radius:14px;color:#e2e8f0}
+.caprow{display:flex;align-items:baseline;justify-content:space-between;gap:20px}
+#caption{font-size:26px;font-weight:700;white-space:nowrap}
+#tag{font-size:14px;color:#93c5fd;white-space:nowrap}
+.prog{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.pg{position:relative;height:26px;border:0;border-radius:8px;background:#1e293b;color:#94a3b8;font:inherit;font-size:13px;text-align:left;padding:0 12px;cursor:pointer;overflow:hidden}
+.pg i{position:absolute;left:0;top:0;bottom:0;width:0;background:#1d4ed8}
+.pg span{position:relative;display:block;line-height:26px;white-space:nowrap}
+.pg.on{color:#fff}
+.pg.done{color:#cbd5e1}
+.ctl{display:flex;align-items:center;gap:14px;font-size:12px;color:#94a3b8}
+.ctl button{height:26px;padding:0 12px;border:1px solid #334155;border-radius:7px;background:#1e293b;color:#e2e8f0;font:inherit;font-size:12px;cursor:pointer}
+.ctl .time{font-family:"JetBrains Mono",Consolas,monospace;color:#e2e8f0}
+.ctl .keys{color:#64748b}
+.selfcheck{margin-left:auto;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:7px;background:#064e3b;color:#a7f3d0;white-space:nowrap}
+.selfcheck.bad{background:#7f1d1d;color:#fecaca}
+
+/* ---- 光标 ---- */
+#cursor{position:absolute;left:0;top:0;width:26px;height:26px;pointer-events:none;z-index:40}
+#ripple{position:absolute;left:0;top:0;width:40px;height:40px;margin:-20px 0 0 -20px;border:2px solid var(--blue);border-radius:50%;pointer-events:none;z-index:39;opacity:0}
+noscript{position:absolute;left:0;right:0;bottom:0;z-index:50;padding:10px 20px;background:#7f1d1d;color:#fecaca;font-size:13px;text-align:center}
+
+/* 录制成 PPT 视频时：去掉一切过渡与播放控件，画面只留内容 */
+.capture *{transition:none!important;animation:none!important}
+.capture .ctl{display:none}
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <header id="topbar">
+    <div class="brand">AI4CAD Command Center</div>
+    <nav>
+      <span class="tab on">编排控制台</span>
+      <span class="tab">能力模块库</span>
+      <span class="tab">确定性规则</span>
+      <span class="tab">执行审计与导出</span>
+    </nav>
+    <div class="export">导出 CAD 脚本</div>
+  </header>
+
+  <div id="toolbar" class="card">
+    <div class="gate"><span class="dot"></span><span id="gate-text">确定性规则门禁：全部校验通过</span></div>
+    <div class="btns">
+      <span class="btn">装载 DXF</span>
+      <span class="btn">清空画布</span>
+      <span class="btn">重置会话</span>
+      <span class="btn">单步执行</span>
+      <span class="btn primary" id="btn-exec">全量确定性执行</span>
+    </div>
+  </div>
+
+  <ol id="flow">
+    <li class="seg t-done" id="seg-input"><span class="no">01</span><span class="tt">输入</span><span class="dd" id="dd-input">已输入 81 字</span></li>
+    <li class="seg t-done" id="seg-plan"><span class="no">02</span><span class="tt">计划</span><span class="dd" id="dd-plan">6/6 步启用</span></li>
+    <li class="seg t-done" id="seg-gate"><span class="no">03</span><span class="tt">门禁</span><span class="dd" id="dd-gate">全部通过 · 告警 0</span></li>
+    <li class="seg t-done" id="seg-exec"><span class="no">04</span><span class="tt">执行</span><span class="dd" id="dd-exec">6/6 步已执行</span></li>
+    <li class="seg t-done" id="seg-draw"><span class="no">05</span><span class="tt">图纸</span><span class="dd" id="dd-draw">10 实体 · 8 图层</span></li>
+    <li class="seg t-done" id="seg-export"><span class="no">06</span><span class="tt">导出</span><span class="dd" id="dd-export">DXF 对账全绿</span></li>
+  </ol>
+
+  <div id="main">
+    <aside id="left">
+      <section class="card pad" id="card01">
+        <div class="h"><b>01. 自然语言需求解析</b><span class="hint">AI 仅生成结构化计划</span></div>
+        <div class="presets"><span class="chip">化工废水处理工艺流程图</span><span class="chip">高程图（纵断面）</span><span class="chip">平面布置图</span></div>
+        <div class="prompt"><span id="prompt-text">画一个 8000x5000 的调节池，生成中心线，水平外廓标注，垂直高度标注，标高 EL+4.50，标注 '调节池 8000×5000' 在 (0, 6500)。</span><i class="caret" id="caret" style="display:none"></i></div>
+        <div class="act">
+          <span class="hint">几何生成与门禁全部确定性，AI 只出计划</span>
+          <span class="btn primary" id="btn-gen">生成执行计划</span>
+        </div>
+        <div class="result" id="result">
+          <div class="rh"><b>解析结果</b><span class="badge" id="src-badge">骨架直出 · 零 LLM</span></div>
+          <p id="intent">确定性解析（零 LLM 调用）：构筑物 调节池 8000×5000，标高 EL+4.500 @ x=2000，注释 &quot;调节池 8000×5000&quot;，中心线，垂直标注，水平标注</p>
+          <div class="dg" id="digest">规则指纹 86c18a9b7a38409f… · 13 条规则</div>
+        </div>
+      </section>
+
+      <section class="card pad" id="card02">
+        <div class="h"><b>02. 模块化执行计划</b><span class="cnt">共 <span id="step-count">6</span> 步 · 拦截 <b id="blk">0</b> · 告警 <b id="wrn">0</b></span></div>
+        <ol class="steps" id="steps"><li class="step" data-i="0"><span class="idx">01</span><span class="nm">池体框 + 名称</span><span class="mt">调节池 · 8000×5000</span></li>
+<li class="step" data-i="1"><span class="idx">02</span><span class="nm">标高符号 ▽ + EL 数值</span><span class="mt">EL+4.5</span></li>
+<li class="step" data-i="2"><span class="idx">03</span><span class="nm">注释文本</span><span class="mt">&quot;调节池 8000×5000&quot;</span></li>
+<li class="step" data-i="3"><span class="idx">04</span><span class="nm">对称中心线</span><span class="mt">最新基准构筑物</span></li>
+<li class="step" data-i="4"><span class="idx">05</span><span class="nm">垂直尺寸标注</span><span class="mt">最新基准构筑物 · vertical</span></li>
+<li class="step" data-i="5"><span class="idx">06</span><span class="nm">水平尺寸标注</span><span class="mt">最新基准构筑物 · horizontal</span></li></ol>
+      </section>
+
+      <section class="card" id="card03">
+        <div class="cmdh"><b>确定性 CAD 指令输出流</b><span class="cnt">已编译 <span id="cmd-count">6</span> 条指令</span></div>
+        <div class="cmds" id="cmds"><div class="cmd" data-i="0" style="display:none"><span class="ci">01</span><span class="cs">生成工艺构筑物 调节池（8000×5000 图形单位）</span><code>(command &quot;_-LAYER&quot; &quot;_S&quot; &quot;CAD_TANK&quot; &quot;&quot; &quot;_RECTANG&quot; &quot;-4000,-2500&quot; &quot;4000,2500&quot;) (command &quot;_-LAYER&quot; &quot;_S&quot; &quot;CAD_TEXT&quot; &quot;&quot; &quot;_TEXT&quot; &quot;-450,-150&quot; 300 &quot;调节池&quot;)</code></div>
+<div class="cmd" data-i="1" style="display:none"><span class="ci">02</span><span class="cs">生成标高符号 EL+4.500 @ (2000, 4500)</span><code>(command &quot;_-LAYER&quot; &quot;_S&quot; &quot;CAD_ELEV&quot; &quot;&quot;) (command &quot;_PLINE&quot; &quot;2000,4500&quot; &quot;1900,4700&quot; &quot;2100,4700&quot; &quot;_C&quot; &quot;&quot;) (command &quot;_LINE&quot; &quot;2000,4500&quot; &quot;2900,4500&quot; &quot;&quot;) (command &quot;_TEXT&quot; &quot;3000,4600&quot; 250 &quot;EL+4.500&quot;)</code></div>
+<div class="cmd" data-i="2" style="display:none"><span class="ci">03</span><span class="cs">生成工艺注释文本 &quot;调节池 8000×5000&quot; @ (0, 6500)</span><code>(command &quot;_-LAYER&quot; &quot;_S&quot; &quot;CAD_TEXT&quot; &quot;&quot; &quot;_TEXT&quot; &quot;0,6500&quot; 300 &quot;调节池 8000×5000&quot;)</code></div>
+<div class="cmd" data-i="3"><span class="ci">04</span><span class="cs">生成双向对称中心线 (外延 500 图形单位)</span><code>(command &quot;_-LAYER&quot; &quot;_S&quot; &quot;CAD_CENTER&quot; &quot;&quot; &quot;_LINE&quot; &quot;-4500,0&quot; &quot;4500,0&quot; &quot;&quot; &quot;_LINE&quot; &quot;0,-3000&quot; &quot;0,3000&quot; &quot;&quot;)</code></div>
+<div class="cmd" data-i="4"><span class="ci">05</span><span class="cs">标注垂直外廓尺寸 5000 mm</span><code>(command &quot;_-LAYER&quot; &quot;_S&quot; &quot;CAD_DIM&quot; &quot;&quot; &quot;_DIMLINEAR&quot; &quot;4000,-2500&quot; &quot;4000,2500&quot; &quot;5000,0&quot;)</code></div>
+<div class="cmd" data-i="5"><span class="ci">06</span><span class="cs">标注水平外廓尺寸 8000 mm</span><code>(command &quot;_-LAYER&quot; &quot;_S&quot; &quot;CAD_DIM&quot; &quot;&quot; &quot;_DIMLINEAR&quot; &quot;-4000,-2500&quot; &quot;4000,-2500&quot; &quot;0,-3500&quot;)</code></div></div>
+      </section>
+    </aside>
+
+    <div id="right">
+      <section class="card" id="vp">
+        <div class="vph">
+          <b>确定性 CAD 几何视口</b>
+          <span class="cnt" id="vp-count">实体 10 个 · 图层 8/8</span>
+          <span class="sp"></span>
+          <span class="btn sm">网格</span>
+          <span class="btn sm">适配</span>
+        </div>
+        <div class="layers"><span class="ll">图层控制</span><span class="chip"><i style="background:#10B981"></i>CAD_TANK</span><span class="chip"><i style="background:#22D3EE"></i>CAD_PIPE</span><span class="chip"><i style="background:#94A3B8"></i>CAD_TEXT</span><span class="chip"><i style="background:#FB7185"></i>CAD_CENTER</span><span class="chip"><i style="background:#FBBF24"></i>CAD_DIM</span><span class="chip"><i style="background:#FBBF24"></i>CAD_ELEV</span><span class="chip"><i style="background:#A78BFA"></i>CAD_SITE</span><span class="chip"><i style="background:#F59E0B"></i>CAD_ROAD</span></div>
+        <div class="canvas">
+          <svg id="svg" viewBox="-13378.94144144144 -7780.952380952381 27257.88288288288 12261.904761904761" width="1316" height="592" aria-label="CAD 几何画布">
+            <defs>
+              <pattern id="g-minor" width="1000" height="1000" patternUnits="userSpaceOnUse">
+                <path id="p-minor" d="M 1000 0 L 0 0 0 1000" fill="none" stroke="#1e293b" stroke-width="1"/>
+              </pattern>
+              <pattern id="g-major" width="5000" height="5000" patternUnits="userSpaceOnUse">
+                <rect width="5000" height="5000" fill="url(#g-minor)"/>
+                <path id="p-major" d="M 5000 0 L 0 0 0 5000" fill="none" stroke="#334155" stroke-width="1.4"/>
+              </pattern>
+            </defs>
+            <rect x="-2000000" y="-2000000" width="4000000" height="4000000" fill="url(#g-major)"/>
+            <g id="cross" stroke="#475569" stroke-width="1" vector-effect="non-scaling-stroke">
+              <line id="cross-h" x1="-10" y1="0" x2="10" y2="0"/>
+              <line id="cross-v" x1="0" y1="-10" x2="0" y2="10"/>
+            </g>
+            <g transform="scale(1,-1)">
+              <g id="g-ents"><rect class="ent" data-i="0" x="-4000" y="-2500" width="8000" height="5000" rx="0" ry="0" fill="#0F172A" fill-opacity="0.45" stroke="#10B981" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+<g class="ent" data-i="1"><text x="-450" y="50" transform="scale(1,-1)" fill="#94A3B8" font-size="290.0" font-family="JetBrains Mono, Consolas, monospace">调节池</text></g>
+<polygon class="ent" data-i="2" points="2000,4500 1900,4700 2100,4700" fill="#FBBF24" fill-opacity="0.9" stroke="#FBBF24" stroke-width="0.6" vector-effect="non-scaling-stroke"/>
+<line class="ent" data-i="3" x1="1800" y1="4500" x2="2900" y2="4500" stroke="#FBBF24" stroke-width="1.0" vector-effect="non-scaling-stroke"/>
+<g class="ent" data-i="4"><text x="3000" y="-4683.333333333333" transform="scale(1,-1)" fill="#FBBF24" font-size="290.0" font-family="JetBrains Mono, Consolas, monospace">EL+4.500</text></g>
+<g class="ent" data-i="5"><text x="0" y="-6600" transform="scale(1,-1)" fill="#94A3B8" font-size="290.0" font-family="JetBrains Mono, Consolas, monospace">调节池 8000×5000</text></g>
+<line class="ent" data-i="6" x1="-4500" y1="0" x2="4500" y2="0" stroke="#FB7185" stroke-width="0.7" stroke-dasharray="7 2.5 1.8 2.5" vector-effect="non-scaling-stroke"/>
+<line class="ent" data-i="7" x1="0" y1="-3000" x2="0" y2="3000" stroke="#FB7185" stroke-width="0.7" stroke-dasharray="7 2.5 1.8 2.5" vector-effect="non-scaling-stroke"/>
+<g class="ent" data-i="8"><line x1="4002" y1="-2500" x2="5003" y2="-2500" stroke="#FBBF24" stroke-width="0.6" vector-effect="non-scaling-stroke"/><line x1="4002" y1="2500" x2="5003" y2="2500" stroke="#FBBF24" stroke-width="0.6" vector-effect="non-scaling-stroke"/><line x1="5000" y1="-2500" x2="5000" y2="2500" stroke="#FBBF24" stroke-width="0.9" vector-effect="non-scaling-stroke"/><text x="5005" y="3" transform="scale(1,-1)" fill="#FBBF24" font-size="290.0" font-family="JetBrains Mono, Consolas, monospace">5000 mm</text></g>
+<g class="ent" data-i="9"><line x1="-4000" y1="-2502" x2="-4000" y2="-3503" stroke="#FBBF24" stroke-width="0.6" vector-effect="non-scaling-stroke"/><line x1="4000" y1="-2502" x2="4000" y2="-3503" stroke="#FBBF24" stroke-width="0.6" vector-effect="non-scaling-stroke"/><line x1="-4000" y1="-3500" x2="4000" y2="-3500" stroke="#FBBF24" stroke-width="0.9" vector-effect="non-scaling-stroke"/><text x="0" y="3509" transform="scale(1,-1)" fill="#FBBF24" font-size="290.0" text-anchor="middle" font-family="JetBrains Mono, Consolas, monospace">8000 mm</text></g></g>
+              <rect id="focus" x="0" y="0" width="0" height="0" fill="none" stroke="#60A5FA" stroke-width="1.5" stroke-dasharray="8 5" vector-effect="non-scaling-stroke" opacity="0"/>
+            </g>
+          </svg>
+          <div class="empty" id="canvas-empty" style="display:none"><div>当前图纸尚无已执行的确定性实体<br>在左侧输入自然语言需求生成执行计划，经确定性规则校验后点击「全量确定性执行」渲染工程图纸。</div></div>
+          <div class="hud" id="hud">视图：<b id="hud-view">全图适配</b><span id="hud-zoom">缩放 100%</span></div>
+          <div class="toast" id="toast" style="display:none">全量执行成功：6 个模块 → 10 个 CAD 实体</div>
+        </div>
+        <div class="vps">
+          <span id="vp-tip" style="display:none">提示：镜头随绘制自动推拉——先全图适配，再逐件聚焦，最后回到全图。</span>
+          <span class="deliver" id="deliver">
+            <span class="t">产物</span>
+            <span class="chip ok">DXF 对账 10/10 · missing 0 · extra 0</span>
+            <span class="chip">IR 10 实体 / 8 图层</span>
+            <span class="chip">AutoLISP 6 条</span>
+            <span class="chips"><span class="chip">箭头 1</span><span class="chip">中心线 2</span><span class="chip">标注 2</span><span class="chip">管线 1</span><span class="chip">池体框 1</span><span class="chip">文本 3</span></span>
+          </span>
+          <span class="mono">网格 5000/1000 · IR 38141d3c10ca…</span>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <footer id="bar">
+    <div class="caprow">
+      <div id="caption">指令流可执行 · DXF 对账全绿 · 直接进 AutoCAD</div>
+      <div id="tag">卖点 ③ · 可交付产物</div>
+    </div>
+    <div class="prog" id="prog">
+      <button class="pg" data-shot="1"><i style="width:100%"></i><span>01 一句话需求</span></button>
+      <button class="pg" data-shot="2"><i style="width:100%"></i><span>02 骨架直出</span></button>
+      <button class="pg" data-shot="3"><i style="width:100%"></i><span>03 逐笔绘制主项</span></button>
+      <button class="pg" data-shot="4"><i style="width:100%"></i><span>04 产物交付</span></button>
+    </div>
+    <div class="ctl">
+      <button id="btn-play">播放</button>
+      <button id="btn-replay">重播</button>
+      <span class="time" id="time">00:24 / 00:24</span>
+      <span class="keys">空格 暂停/继续 · R 重播 · ←/→ 前后镜 · 1–4 跳镜</span>
+      <span class="selfcheck" id="selfcheck">离线自检 …</span>
+    </div>
+  </footer>
+
+  <div id="cursor"><svg width="26" height="26" viewBox="0 0 24 24"><path d="M4 2l14 11-6.5.8L15 21l-3 1.4-3.4-7.2L4 18z" fill="#0f172a" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg></div>
+  <div id="ripple"></div>
+
+  <noscript>当前浏览器禁用了 JavaScript：以上是演示终态的静态画面（数据与几何均为实跑结果）。启用 JavaScript 可播放 24 秒完整演示。</noscript>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var D = {"meta":{"generatedAt":"2026-12-06T04:40:17.218Z","engine":"ai4cad-command-center@0.1.0","sessionVersion":8,"unit":"调节池","prompt":"画一个 8000x5000 的调节池，生成中心线，水平外廓标注，垂直高度标注，标高 EL+4.50，标注 '调节池 8000×5000' 在 (0, 6500)。","rulesCount":13,"rulesDigest":"86c18a9b7a38409f4d7908c35dbf4eceefd239c50631ede6168d9494e3867c18","irSha256":"38141d3c10caa295bbe15de131085016575129bd2784556870188e2e2722a8b7"},"plan":{"intentSummary":"确定性解析（零 LLM 调用）：构筑物 调节池 8000×5000，标高 EL+4.500 @ x=2000，注释 \"调节池 8000×5000\"，中心线，垂直标注，水平标注","stepCount":6,"steps":[{"stepId":"unit_step_1","moduleId":"DRAW_PROCESS_TANK","name":"工艺构筑物（池体框+名称）","label":"池体框 + 名称","rationale":"工艺构筑物 调节池（确定性解析）","meta":"调节池 · 8000×5000","params":{"width":8000,"height":5000,"label":"调节池","labelHeight":300,"offsetX":0,"offsetY":0,"layer":"CAD_TANK"}},{"stepId":"unit_step_2","moduleId":"ADD_ELEVATION_MARK","name":"标高符号（▽+标高线+数值）","label":"标高符号 ▽ + EL 数值","rationale":"标高符号 EL+4.500（确定性解析）","meta":"EL+4.5","params":{"value":4.5,"x":2000,"layer":"CAD_ELEV"}},{"stepId":"unit_step_3","moduleId":"ADD_TEXT_NOTE","name":"工艺注释文本","label":"注释文本","rationale":"工艺注释文本 \"调节池 8000×5000\"（确定性解析）","meta":"\"调节池 8000×5000\"","params":{"content":"调节池 8000×5000","x":0,"y":6500,"height":300,"layer":"CAD_TEXT"}},{"stepId":"unit_step_4","moduleId":"ADD_CENTERLINES","name":"对称基准中心线","label":"对称中心线","rationale":"生成基准构筑物双向对称中心线（确定性解析）","meta":"最新基准构筑物","params":{"overhang":500,"layer":"CAD_CENTER"}},{"stepId":"unit_step_5","moduleId":"ADD_LINEAR_DIMENSION","name":"线性工程尺寸标注","label":"垂直尺寸标注","rationale":"标注垂直方向总高尺寸（确定性解析）","meta":"最新基准构筑物 · vertical","params":{"axis":"vertical","offset":1000,"layer":"CAD_DIM"}},{"stepId":"unit_step_6","moduleId":"ADD_LINEAR_DIMENSION","name":"线性工程尺寸标注","label":"水平尺寸标注","rationale":"标注水平方向总长尺寸（确定性解析）","meta":"最新基准构筑物 · horizontal","params":{"axis":"horizontal","offset":1000,"layer":"CAD_DIM"}}]},"gate":{"totalBlocks":0,"totalWarnings":0},"exec":{"executedSteps":6,"entityCount":10,"layerCount":8,"layers":[{"name":"CAD_TANK","color":"#10B981","lineType":"CONTINUOUS","visible":true},{"name":"CAD_PIPE","color":"#22D3EE","lineType":"CONTINUOUS","visible":true},{"name":"CAD_TEXT","color":"#94A3B8","lineType":"CONTINUOUS","visible":true},{"name":"CAD_CENTER","color":"#FB7185","lineType":"CENTER","visible":true},{"name":"CAD_DIM","color":"#FBBF24","lineType":"CONTINUOUS","visible":true},{"name":"CAD_ELEV","color":"#FBBF24","lineType":"CONTINUOUS","visible":true},{"name":"CAD_SITE","color":"#A78BFA","lineType":"DASHED","visible":true},{"name":"CAD_ROAD","color":"#F59E0B","lineType":"CONTINUOUS","visible":true}],"entities":[{"id":"tank_unit_step_1","kind":"plate","layer":"CAD_TANK","x":-4000,"y":-2500,"width":8000,"height":5000,"cornerRadius":0,"sourceStepId":"unit_step_1"},{"id":"tanklabel_unit_step_1","kind":"text","layer":"CAD_TEXT","x":-450,"y":-150,"height":300,"content":"调节池","sourceStepId":"unit_step_1"},{"id":"elevtri_unit_step_2","kind":"arrow","layer":"CAD_ELEV","x":2000,"y":4500,"size":200,"direction":"down","sourceStepId":"unit_step_2"},{"id":"elevline_unit_step_2","kind":"line","layer":"CAD_ELEV","x1":1800,"y1":4500,"x2":2900,"y2":4500,"sourceStepId":"unit_step_2"},{"id":"elevtext_unit_step_2","kind":"text","layer":"CAD_ELEV","x":3000,"y":4600,"height":250,"content":"EL+4.500","sourceStepId":"unit_step_2"},{"id":"text_unit_step_3","kind":"text","layer":"CAD_TEXT","x":0,"y":6500,"height":300,"content":"调节池 8000×5000","sourceStepId":"unit_step_3"},{"id":"cl_h_unit_step_4","kind":"centerline","layer":"CAD_CENTER","x1":-4500,"y1":0,"x2":4500,"y2":0,"sourceStepId":"unit_step_4"},{"id":"cl_v_unit_step_4","kind":"centerline","layer":"CAD_CENTER","x1":0,"y1":-3000,"x2":0,"y2":3000,"sourceStepId":"unit_step_4"},{"id":"dim_v_unit_step_5","kind":"dimension","layer":"CAD_DIM","axis":"vertical","x1":4000,"y1":-2500,"x2":4000,"y2":2500,"offset":1000,"label":"5000 mm","sourceStepId":"unit_step_5"},{"id":"dim_h_unit_step_6","kind":"dimension","layer":"CAD_DIM","axis":"horizontal","x1":-4000,"y1":-2500,"x2":4000,"y2":-2500,"offset":1000,"label":"8000 mm","sourceStepId":"unit_step_6"}],"commandLog":[{"moduleId":"DRAW_PROCESS_TANK","summary":"生成工艺构筑物 调节池（8000×5000 图形单位）","lispCommand":"(command \"_-LAYER\" \"_S\" \"CAD_TANK\" \"\" \"_RECTANG\" \"-4000,-2500\" \"4000,2500\") (command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"-450,-150\" 300 \"调节池\")"},{"moduleId":"ADD_ELEVATION_MARK","summary":"生成标高符号 EL+4.500 @ (2000, 4500)","lispCommand":"(command \"_-LAYER\" \"_S\" \"CAD_ELEV\" \"\") (command \"_PLINE\" \"2000,4500\" \"1900,4700\" \"2100,4700\" \"_C\" \"\") (command \"_LINE\" \"2000,4500\" \"2900,4500\" \"\") (command \"_TEXT\" \"3000,4600\" 250 \"EL+4.500\")"},{"moduleId":"ADD_TEXT_NOTE","summary":"生成工艺注释文本 \"调节池 8000×5000\" @ (0, 6500)","lispCommand":"(command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"0,6500\" 300 \"调节池 8000×5000\")"},{"moduleId":"ADD_CENTERLINES","summary":"生成双向对称中心线 (外延 500 图形单位)","lispCommand":"(command \"_-LAYER\" \"_S\" \"CAD_CENTER\" \"\" \"_LINE\" \"-4500,0\" \"4500,0\" \"\" \"_LINE\" \"0,-3000\" \"0,3000\" \"\")"},{"moduleId":"ADD_LINEAR_DIMENSION","summary":"标注垂直外廓尺寸 5000 mm","lispCommand":"(command \"_-LAYER\" \"_S\" \"CAD_DIM\" \"\" \"_DIMLINEAR\" \"4000,-2500\" \"4000,2500\" \"5000,0\")"},{"moduleId":"ADD_LINEAR_DIMENSION","summary":"标注水平外廓尺寸 8000 mm","lispCommand":"(command \"_-LAYER\" \"_S\" \"CAD_DIM\" \"\" \"_DIMLINEAR\" \"-4000,-2500\" \"4000,-2500\" \"0,-3500\")"}],"bounds":{"minX":-4500,"minY":-3500,"maxX":5000,"maxY":6800},"grid":{"pitch":5000,"minor":1000},"canvas":{"w":1316,"h":592}},"camera":{"home":{"cx":250,"cy":1650,"w":27257.88288288288,"h":12261.904761904761,"bounds":{"minX":-4500,"minY":-3500,"maxX":5000,"maxY":6800},"viewBox":"-13378.94144144144 -7780.952380952381 27257.88288288288 12261.904761904761"},"items":[{"stepIndex":1,"stepId":"unit_step_1","moduleId":"DRAW_PROCESS_TANK","label":"池体框 + 名称","entityIndexes":[0,1],"frame":{"cx":0,"cy":0,"w":14624.822190611663,"h":6578.9473684210525,"bounds":{"minX":-4000,"minY":-2500,"maxX":4000,"maxY":2500}}},{"stepIndex":2,"stepId":"unit_step_2","moduleId":"ADD_ELEVATION_MARK","label":"标高符号 ▽ + EL 数值","entityIndexes":[2,3,4],"frame":{"cx":3400,"cy":3675,"w":9540.259009009007,"h":4291.666666666666,"bounds":{"minX":1800,"minY":2500,"maxX":5000,"maxY":4850}}},{"stepIndex":3,"stepId":"unit_step_3","moduleId":"ADD_TEXT_NOTE","label":"注释文本","entityIndexes":[5],"frame":{"cx":1950,"cy":4650,"w":12577.34708392603,"h":5657.894736842105,"bounds":{"minX":0,"minY":2500,"maxX":3900,"maxY":6800}}},{"stepIndex":4,"stepId":"unit_step_4","moduleId":"ADD_CENTERLINES","label":"对称中心线","entityIndexes":[6,7],"frame":{"cx":0,"cy":0,"w":17549.786628733997,"h":7894.736842105263,"bounds":{"minX":-4500,"minY":-3000,"maxX":4500,"maxY":3000}}},{"stepIndex":5,"stepId":"unit_step_5","moduleId":"ADD_LINEAR_DIMENSION","label":"垂直尺寸标注","entityIndexes":[8],"frame":{"cx":4500,"cy":0,"w":14624.822190611663,"h":6578.9473684210525,"bounds":{"minX":4000,"minY":-2500,"maxX":5000,"maxY":2500}}},{"stepIndex":6,"stepId":"unit_step_6","moduleId":"ADD_LINEAR_DIMENSION","label":"水平尺寸标注","entityIndexes":[9],"frame":{"cx":0,"cy":-3000,"w":10526.315789473683,"h":4735.242361222205,"bounds":{"minX":-4000,"minY":-3500,"maxX":4000,"maxY":-2500}}}]},"dxf":{"status":"green","ir":{"entities":10,"layers":8,"census":{"arrow":1,"centerline":2,"dimension":2,"line":1,"plate":1,"text":3},"sha256":"38141d3c10caa295bbe15de131085016575129bd2784556870188e2e2722a8b7"},"dxf":{"entities":10},"reconcile":{"status":"green","ir_total":10,"dxf_total":10,"matched":10,"missing":[],"extra":[],"notes":[]}}};
+  var DUR = 24;
+  var CANVAS = D.exec.canvas;
+  var MIN_TEXT_PX = 14;
+  var CAPTURE = /capture/.test(window.location.hash) || /[?&]capture/.test(window.location.search);
+  if (CAPTURE) document.documentElement.classList.add('capture');
+
+  var SHOTS = [
+    { t0: 0, t1: 4.4, cap: '一句话描述工艺单元主项', tag: '输入 · 自然语言' },
+    { t0: 4.4, t1: 9.0, cap: '确定性骨架直出 · ' + D.plan.stepCount + ' 步 · 零 LLM', tag: '卖点 ① · 受控计划' },
+    { t0: 9.0, t1: 19.2, cap: '', tag: '卖点 ② · 确定性绘制' },
+    { t0: 19.2, t1: 24, cap: '指令流可执行 · DXF 对账全绿 · 直接进 AutoCAD', tag: '卖点 ③ · 可交付产物' }
+  ];
+  var EV = {
+    typeStart: 0.3, typeEnd: 3.4,
+    genClick: 4.2, resultAt: 4.4,
+    stepsStart: 4.8, stepEvery: 0.45,
+    execClick: 9.0, execOkAt: 9.2,
+    deliverAt: 21.0
+  };
+  // 逐件绘制窗口（与镜头关键帧配套：先推近，再落笔）
+  var DRAW = [
+    { t0: 10.1, t1: 11.2 },
+    { t0: 11.9, t1: 12.9 },
+    { t0: 13.6, t1: 14.4 },
+    { t0: 15.1, t1: 16.0 },
+    { t0: 16.6, t1: 17.4 },
+    { t0: 18.1, t1: 18.9 }
+  ];
+  var CAM = [
+    { t0: 9.3, t1: 10.1, to: 0 },
+    { t0: 11.3, t1: 11.9, to: 1 },
+    { t0: 13.0, t1: 13.6, to: 2 },
+    { t0: 14.5, t1: 15.1, to: 3 },
+    { t0: 16.0, t1: 16.6, to: 4 },
+    { t0: 17.5, t1: 18.1, to: 5 },
+    { t0: 19.2, t1: 20.4, to: 'home' }
+  ];
+  var CUR = [
+    { t: 3.5, id: 'btn-gen' },
+    { t: 8.2, id: 'btn-exec' }
+  ];
+  var CLICKS = [
+    { t: 4.2, id: 'btn-gen' },
+    { t: 9.0, id: 'btn-exec' }
+  ];
+  var MOVE = 0.7;
+
+  function $(id) { return document.getElementById(id); }
+  function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+  function show(el, on) { if (el) el.style.display = on ? '' : 'none'; }
+  function text(el, s) { if (el && el.textContent !== s) el.textContent = s; }
+  function cls(el, name, on) { if (el) el.classList.toggle(name, !!on); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  var stage = $('stage');
+  var stepEls = Array.prototype.slice.call(document.querySelectorAll('#steps .step'));
+  var cmdEls = Array.prototype.slice.call(document.querySelectorAll('#cmds .cmd'));
+  var entEls = Array.prototype.slice.call(document.querySelectorAll('#g-ents .ent'));
+  var pgEls = Array.prototype.slice.call(document.querySelectorAll('#prog .pg'));
+  var textEls = entEls.map(function (el) {
+    var e = D.exec.entities[Number(el.getAttribute('data-i'))];
+    var t = el.tagName.toLowerCase() === 'text' ? el : el.querySelector('text');
+    return t ? { t: t, base: e && e.kind === 'text' ? e.height * 0.35 : 0 } : null;
+  }).filter(Boolean);
+
+  function shotIndexAt(t) {
+    for (var i = SHOTS.length - 1; i >= 0; i--) if (t >= SHOTS[i].t0) return i;
+    return 0;
+  }
+
+  function centerOf(el) {
+    if (!el || el.offsetParent === null) return null;
+    var r = el.getBoundingClientRect();
+    var sr = stage.getBoundingClientRect();
+    var k = sr.width / 1920 || 1;
+    return { x: (r.left + r.width / 2 - sr.left) / k, y: (r.top + r.height / 2 - sr.top) / k };
+  }
+
+  function cursorAt(t) {
+    var prev = { x: 1700, y: 820 };
+    var pos = prev;
+    for (var i = 0; i < CUR.length; i++) {
+      var k = CUR[i];
+      if (t < k.t) break;
+      var target = centerOf($(k.id)) || pos;
+      var p = clamp01((t - k.t) / MOVE);
+      var e = p * p * (3 - 2 * p);
+      pos = { x: prev.x + (target.x - prev.x) * e, y: prev.y + (target.y - prev.y) * e };
+      if (p < 1) return pos;
+      prev = target;
+      pos = target;
+    }
+    return pos;
+  }
+
+  /** 镜头：全图 → 逐件聚焦 → 回全图（世界坐标中心 + 视宽）。 */
+  function camAt(t) {
+    var cur = { cx: D.camera.home.cx, cy: D.camera.home.cy, w: D.camera.home.w };
+    for (var i = 0; i < CAM.length; i++) {
+      var k = CAM[i];
+      if (t < k.t0) break;
+      var to = k.to === 'home' ? D.camera.home : D.camera.items[k.to].frame;
+      var p = clamp01((t - k.t0) / (k.t1 - k.t0));
+      var e = p * p * (3 - 2 * p);
+      cur = {
+        cx: cur.cx + (to.cx - cur.cx) * e,
+        cy: cur.cy + (to.cy - cur.cy) * e,
+        w: cur.w + (to.w - cur.w) * e
+      };
+      if (p < 1) return cur;
+    }
+    return cur;
+  }
+
+  function render(t) {
+    var si = shotIndexAt(t);
+    var shot = SHOTS[si];
+
+    // 字幕 / 进度 / 时间
+    var drawing = -1;
+    for (var d = 0; d < DRAW.length; d++) if (t >= DRAW[d].t0) drawing = d;
+    var cap = shot.cap;
+    if (si === 2) {
+      cap = drawing >= 0
+        ? '逐笔绘制 ' + (drawing + 1) + '/' + DRAW.length + '：' + D.camera.items[drawing].label
+        : '门禁全绿 → 开始逐笔绘制主项';
+    }
+    text($('caption'), cap);
+    text($('tag'), shot.tag);
+    for (var i = 0; i < pgEls.length; i++) {
+      var s = SHOTS[i];
+      var p = clamp01((t - s.t0) / (s.t1 - s.t0));
+      pgEls[i].firstElementChild.style.width = (p * 100).toFixed(1) + '%';
+      cls(pgEls[i], 'on', i === si);
+      cls(pgEls[i], 'done', i < si);
+    }
+    var sec = Math.min(DUR, Math.floor(t));
+    text($('time'), pad2(Math.floor(sec / 60)) + ':' + pad2(sec % 60) + ' / 00:' + DUR);
+
+    // 镜头 1：01 区聚焦
+    var dim = t < EV.genClick + 0.3;
+    cls($('card01'), 'focus', dim);
+    cls($('right'), 'dim', dim);
+
+    // 提示词逐字打出
+    var full = D.meta.prompt;
+    var typed = t >= EV.typeEnd
+      ? full.length
+      : Math.max(0, Math.round(full.length * clamp01((t - EV.typeStart) / (EV.typeEnd - EV.typeStart))));
+    text($('prompt-text'), full.slice(0, typed));
+    show($('caret'), t < EV.resultAt);
+
+    // 解析结果卡
+    show($('result'), t >= EV.resultAt);
+    show($('src-badge'), t >= EV.resultAt + 0.4);
+    show($('digest'), t >= EV.resultAt + 0.9);
+
+    // 计划步骤
+    var shown = t < EV.stepsStart
+      ? 0
+      : Math.min(D.plan.stepCount, Math.floor((t - EV.stepsStart) / EV.stepEvery) + 1);
+    for (var k = 0; k < stepEls.length; k++) {
+      show(stepEls[k], k < shown);
+      cls(stepEls[k], 'on', k === drawing && t < DRAW[drawing].t1 + 0.2);
+      cls(stepEls[k], 'done', k < drawing || (k === drawing && t >= DRAW[drawing].t1));
+    }
+    text($('step-count'), String(shown));
+
+    // 实体逐笔显现 + 指令流同步（指令流只留最近 3 条，避免小卡片里挤叠）
+    var revealed = 0;
+    var started = 0;
+    for (var it = 0; it < D.camera.items.length; it++) {
+      var item = D.camera.items[it];
+      var win = DRAW[it];
+      var ip = clamp01((t - win.t0) / (win.t1 - win.t0));
+      var n = item.entityIndexes.length;
+      for (var q = 0; q < n; q++) {
+        var r = clamp01(ip * n - q);
+        var idx = item.entityIndexes[q];
+        if (entEls[idx]) entEls[idx].style.opacity = String(r);
+        if (r > 0.5) revealed++;
+      }
+      if (t >= win.t0) started = it + 1;
+    }
+    for (var c = 0; c < cmdEls.length; c++) {
+      show(cmdEls[c], c < started && c >= started - 3);
+    }
+    text($('cmd-count'), String(started));
+
+    // 镜头与取景
+    var cam = camAt(t);
+    var camH = cam.w * CANVAS.h / CANVAS.w;
+    var scale = CANVAS.w / cam.w;
+    var vb = (cam.cx - cam.w / 2) + ' ' + (-cam.cy - camH / 2) + ' ' + cam.w + ' ' + camH;
+    $('svg').setAttribute('viewBox', vb);
+    $('p-minor').setAttribute('stroke-width', (0.9 / scale).toFixed(2));
+    $('p-major').setAttribute('stroke-width', (1.4 / scale).toFixed(2));
+    var arm = 12 / scale;
+    $('cross-h').setAttribute('x1', (-arm).toFixed(1));
+    $('cross-h').setAttribute('x2', arm.toFixed(1));
+    $('cross-v').setAttribute('y1', (-arm).toFixed(1));
+    $('cross-v').setAttribute('y2', arm.toFixed(1));
+    for (var tx = 0; tx < textEls.length; tx++) {
+      textEls[tx].t.setAttribute('font-size', Math.max(textEls[tx].base, MIN_TEXT_PX / scale).toFixed(1));
+    }
+    var zoomPct = Math.round((D.camera.home.w / cam.w) * 100);
+    var atHome = t < CAM[0].t0 || t >= CAM[CAM.length - 1].t1;
+    text($('hud-view'), atHome ? '全图适配' : '聚焦「' + D.camera.items[Math.max(0, drawing)].label + '」');
+    text($('hud-zoom'), '缩放 ' + zoomPct + '%');
+
+    // 聚焦框（当前落笔对象的世界包络）
+    var focus = $('focus');
+    if (drawing >= 0 && t < DRAW[drawing].t1 + 0.25) {
+      var b = D.camera.items[drawing].frame.bounds;
+      focus.setAttribute('x', b.minX);
+      focus.setAttribute('y', b.minY);
+      focus.setAttribute('width', b.maxX - b.minX);
+      focus.setAttribute('height', b.maxY - b.minY);
+      focus.setAttribute('opacity', '0.85');
+    } else {
+      focus.setAttribute('opacity', '0');
+    }
+
+    // 画布空态 / 执行成功提示 / 产物条
+    show($('canvas-empty'), revealed === 0);
+    show($('toast'), t >= EV.execOkAt && t < 11.5);
+    show($('vp-tip'), t < EV.deliverAt);
+    show($('deliver'), t >= EV.deliverAt);
+
+    // 流程条
+    text($('dd-input'), typed > 0 ? '已输入 ' + typed + ' 字' : '待输入需求');
+    cls($('seg-input'), 't-done', typed > 0);
+    text($('dd-plan'), shown > 0 ? shown + '/' + D.plan.stepCount + ' 步启用' : '待生成计划');
+    cls($('seg-plan'), 't-done', shown > 0);
+    text($('dd-gate'), shown > 0 ? '全部通过 · 告警 ' + D.gate.totalWarnings : '待计划');
+    cls($('seg-gate'), 't-done', shown > 0);
+    var execCount = 0;
+    for (var e2 = 0; e2 < DRAW.length; e2++) if (t >= DRAW[e2].t0) execCount++;
+    text($('dd-exec'), execCount > 0 ? execCount + '/' + D.plan.stepCount + ' 步已执行' : '待执行');
+    cls($('seg-exec'), 't-done', execCount > 0);
+    text($('dd-draw'), revealed > 0 ? revealed + ' 实体 · ' + D.exec.layerCount + ' 图层' : '空图');
+    cls($('seg-draw'), 't-done', revealed > 0);
+    text($('dd-export'), t >= EV.deliverAt ? 'DXF 对账全绿' : (revealed > 0 ? 'IR 就绪 · 可编译 DXF' : '等待图纸'));
+    cls($('seg-export'), 't-done', revealed > 0);
+    text($('vp-count'), '实体 ' + revealed + ' 个 · 图层 ' + D.exec.layerCount + '/' + D.exec.layerCount);
+
+    // 光标与点击涟漪
+    var cursor = $('cursor');
+    var ripple = $('ripple');
+    var pos = cursorAt(t);
+    show(cursor, t < 10.6);
+    cursor.style.transform = 'translate(' + pos.x.toFixed(1) + 'px,' + pos.y.toFixed(1) + 'px)';
+    var rip = null;
+    for (var j = 0; j < CLICKS.length; j++) {
+      var dt = t - CLICKS[j].t;
+      cls($(CLICKS[j].id), 'press', dt >= 0 && dt < 0.28);
+      if (dt >= 0 && dt < 0.5) rip = dt / 0.5;
+    }
+    if (rip === null) {
+      ripple.style.opacity = '0';
+    } else {
+      ripple.style.opacity = String(1 - rip);
+      ripple.style.transform = 'translate(' + pos.x.toFixed(1) + 'px,' + pos.y.toFixed(1) + 'px) scale(' + (0.4 + rip).toFixed(2) + ')';
+    }
+  }
+
+  // ---- 播放控制 ----
+  var reduce = false;
+  try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (err) { reduce = false; }
+  var t = reduce ? DUR : 0;
+  var playing = !reduce && !CAPTURE;
+  var lastTs = null;
+
+  function tick(ts) {
+    if (lastTs === null) lastTs = ts;
+    var dt = Math.min(0.1, (ts - lastTs) / 1000);
+    lastTs = ts;
+    if (playing) {
+      t = Math.min(DUR, t + dt);
+      if (t >= DUR) playing = false;
+    }
+    render(t);
+    text($('btn-play'), playing ? '暂停' : '播放');
+    window.requestAnimationFrame(tick);
+  }
+
+  function seek(sec) { t = Math.max(0, Math.min(DUR, sec)); render(t); }
+  function toggle() { if (t >= DUR) t = 0; playing = !playing; }
+  function replay() { t = 0; playing = true; }
+
+  $('btn-play').addEventListener('click', toggle);
+  $('btn-replay').addEventListener('click', replay);
+  for (var p = 0; p < pgEls.length; p++) {
+    (function (idx) {
+      pgEls[idx].addEventListener('click', function () { seek(SHOTS[idx].t0); });
+    })(p);
+  }
+  document.addEventListener('keydown', function (ev) {
+    var key = ev.key;
+    if (key === ' ' || key === 'Spacebar') { ev.preventDefault(); toggle(); return; }
+    if (key === 'r' || key === 'R') { replay(); return; }
+    if (key === 'ArrowRight') { seek(SHOTS[Math.min(SHOTS.length - 1, shotIndexAt(t) + 1)].t0); return; }
+    if (key === 'ArrowLeft') { seek(SHOTS[Math.max(0, shotIndexAt(t) - 1)].t0); return; }
+    if (key >= '1' && key <= '4') { seek(SHOTS[Number(key) - 1].t0); }
+  });
+
+  function fit() {
+    var k = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    document.documentElement.style.setProperty('--k', String(k));
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  // ---- 离线自检：零外链才允许上台 ----
+  function selfCheck() {
+    var bad = [];
+    var nodes = document.querySelectorAll('[src],[href]');
+    for (var i = 0; i < nodes.length; i++) {
+      var v = nodes[i].getAttribute('src') || nodes[i].getAttribute('href') || '';
+      if (/^(https?:)?\/\//i.test(v)) bad.push(v);
+    }
+    var html = document.documentElement.outerHTML;
+    var needles = ['@im' + 'port', 'fet' + 'ch(', 'XMLHttp' + 'Request', 'impo' + 'rt('];
+    for (var n = 0; n < needles.length; n++) if (html.indexOf(needles[n]) >= 0) bad.push(needles[n]);
+    if (new RegExp('ur' + 'l\\((?!\\s*#)', 'i').test(html)) bad.push('ur' + 'l(');
+    try {
+      var res = window.performance.getEntriesByType('resource') || [];
+      for (var r = 0; r < res.length; r++) {
+        if (res[r].name.indexOf('file:') !== 0 && res[r].name.indexOf('data:') !== 0) bad.push(res[r].name);
+      }
+    } catch (err) { /* performance 不可用时跳过 */ }
+    return { pass: bad.length === 0, findings: bad };
+  }
+  window.__demoSelfCheck = selfCheck;
+  var sc = selfCheck();
+  text($('selfcheck'), sc.pass ? '离线自检 ✓ 零外链' : '离线自检 ✗ ' + sc.findings.length + ' 项');
+  cls($('selfcheck'), 'bad', !sc.pass);
+
+  /** 逐帧导出接口（录 PPT 视频用）：给定秒数即渲染该时刻的确定画面。 */
+  window.__demoRenderAt = function (sec) {
+    playing = false;
+    t = Math.max(0, Math.min(DUR, sec));
+    render(t);
+    return t;
+  };
+
+  render(t);
+  if (!CAPTURE) window.requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -4,6 +4,8 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Plus,
   Sparkles,
@@ -25,6 +27,31 @@ import {
   PlanStep,
   RuleCheckResult,
 } from '../core/cadTypes';
+
+/** A2-1：卡片/区块标题/chip/次级按钮的复用类名（与 App、CadViewport 同一套 slate 口径） */
+const CARD = 'bg-white border border-slate-200 rounded-xl';
+const SECTION_HEAD = 'font-display text-sm font-semibold text-slate-900';
+const CHIP =
+  'px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap';
+const BTN_GHOST =
+  'px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md whitespace-nowrap shrink-0 inline-flex items-center gap-1';
+
+/** A1-4：计划来源徽标——"零 LLM 与否"必须在解析结果卡上一眼可见 */
+const SOURCE_BADGE: Record<
+  'preset' | 'skeleton' | 'edit' | 'llm',
+  { label: string; cls: string }
+> = {
+  preset: { label: '工程预设', cls: 'bg-slate-100 text-slate-700 border-slate-300' },
+  skeleton: {
+    label: '骨架直出 · 零 LLM',
+    cls: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+  },
+  edit: {
+    label: '确定性编辑 · 零 LLM',
+    cls: 'bg-blue-50 text-blue-800 border-blue-300',
+  },
+  llm: { label: 'LLM 兜底', cls: 'bg-amber-50 text-amber-800 border-amber-300' },
+};
 
 interface PlanBuilderPanelProps {
   prompt: string;
@@ -53,6 +80,8 @@ interface PlanBuilderPanelProps {
   onDismissEditRefusal?: () => void;
   /** K3：刚被编辑改动的步骤（短暂高亮） */
   highlightStepIds?: string[];
+  /** A1-4：当前计划来源（解析结果卡徽标口径）；null = 来源不可考（如恢复会话） */
+  planSource?: 'preset' | 'skeleton' | 'edit' | 'llm' | null;
 }
 
 export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
@@ -79,8 +108,12 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
   editRefusal,
   onDismissEditRefusal,
   highlightStepIds,
+  planSource = null,
 }) => {
   const [selectedAddModule, setSelectedAddModule] = useState<CadModuleId>('DRAW_PROCESS_TANK');
+  /** A1-5：步骤折叠态（blocked / 刚被编辑改动的步骤强制展开） */
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const allCollapsed = steps.length > 0 && steps.every((s) => collapsed[s.stepId]);
 
   /** K3：编辑模板锚定的构筑物名（取计划里第一个池，去掉 ① 编号） */
   const firstTankName = useMemo(() => {
@@ -112,11 +145,9 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
       className="w-full lg:w-[460px] xl:w-[500px] shrink-0 flex flex-col gap-5"
     >
       {/* Natural Language Requirement & AI Planner Box */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3.5">
+      <section className={`${CARD} p-4 flex flex-col gap-3.5`}>
         <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-sm font-semibold text-slate-900">
-            01. 自然语言需求解析
-          </h2>
+          <h2 className={SECTION_HEAD}>01. 自然语言需求解析</h2>
           <span className="text-xs text-slate-500">AI 仅生成结构化计划</span>
         </div>
 
@@ -129,7 +160,7 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
                 key={preset.id}
                 type="button"
                 onClick={() => onLoadPreset(preset)}
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
+                className={`${CHIP} text-slate-700 bg-slate-100 hover:bg-slate-200 border-transparent`}
               >
                 {preset.title}
               </button>
@@ -175,33 +206,41 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
           </div>
         )}
 
+        {/* A1-4：解析结果卡 = 意图摘要 + 来源徽标 +（仅 miss 时）模板句式 chip，合并掉原来两张卡 */}
         {intentSummary && !aiError && (
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed">
-            <span className="font-semibold text-slate-900">AI 意图拆解：</span>
-            {intentSummary}
-          </div>
-        )}
-
-        {/* G4 骨架 miss 引导卡：LLM 兜底的计划伴随模板句式一键改写（确定性直出可复现） */}
-        {skeletonMiss && !aiError && (
-          <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 flex flex-col gap-2">
-            <p className="leading-relaxed">
-              <span className="font-semibold">未命中确定性骨架</span>
-              （{SKELETON_MISS_HINTS[skeletonMiss] ?? skeletonMiss}），本计划由 LLM 兜底生成。
-              改用模板句式可零等待、零幻觉直出：
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {SKELETON_TEMPLATE_EXAMPLES.map((t) => (
-                <button
-                  key={t.label}
-                  type="button"
-                  onClick={() => onPromptChange(t.prompt)}
-                  className="px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-white border border-amber-300 hover:bg-amber-100 rounded-md transition-colors whitespace-nowrap"
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-900">解析结果</span>
+              {planSource && (
+                <span
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded border whitespace-nowrap ${SOURCE_BADGE[planSource].cls}`}
                 >
-                  {t.label}
-                </button>
-              ))}
+                  {SOURCE_BADGE[planSource].label}
+                </span>
+              )}
             </div>
+            <p>{intentSummary}</p>
+            {skeletonMiss && (
+              <>
+                <p className="text-amber-800">
+                  <span className="font-semibold">未命中确定性骨架</span>
+                  （{SKELETON_MISS_HINTS[skeletonMiss] ?? skeletonMiss}），本计划由 LLM 兜底生成。
+                  改用模板句式可零等待、零幻觉直出：
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {SKELETON_TEMPLATE_EXAMPLES.map((t) => (
+                    <button
+                      key={t.label}
+                      type="button"
+                      onClick={() => onPromptChange(t.prompt)}
+                      className={`${CHIP} text-amber-800 bg-white border-amber-300 hover:bg-amber-100`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -248,35 +287,38 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
           </div>
         )}
 
-        {/* K3 编辑引导卡：有计划时才显示（编辑 = 改计划，不改图） */}
+        {/* K3 编辑引导卡：有计划时才显示（编辑 = 改计划，不改图）；A1-4 改成默认收起的 details */}
         {steps.length > 0 && firstTankName && (
-          <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800 flex flex-col gap-2">
-            <p className="leading-relaxed">
-              <span className="font-semibold">确定性编辑</span>（零 LLM 调用，改计划不改图）：
-              点模板填入提示词，再点「生成执行计划」。
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {SKELETON_EDIT_TEMPLATES.map((t) => (
-                <button
-                  key={t.label}
-                  type="button"
-                  onClick={() => onPromptChange(t.prompt(firstTankName))}
-                  className="px-2.5 py-1.5 text-xs font-medium text-blue-800 bg-white border border-blue-300 hover:bg-blue-100 rounded-md transition-colors whitespace-nowrap"
-                >
-                  {t.label}
-                </button>
-              ))}
+          <details className="group bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800">
+            <summary className="px-3 py-2 cursor-pointer list-none flex items-center justify-between gap-2">
+              <span className="font-semibold">确定性编辑句式 · 零 LLM（改计划不改图）</span>
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 text-blue-600 transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="px-3 pb-3 flex flex-col gap-2">
+              <p className="leading-relaxed">
+                点模板填入提示词，再点「生成执行计划」。
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {SKELETON_EDIT_TEMPLATES.map((t) => (
+                  <button
+                    key={t.label}
+                    type="button"
+                    onClick={() => onPromptChange(t.prompt(firstTankName))}
+                    className={`${CHIP} text-blue-800 bg-white border-blue-300 hover:bg-blue-100`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          </details>
         )}
       </section>
 
       {/* Deterministic Execution Plan Sequence */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3.5">
+      <section className={`${CARD} p-4 flex flex-col gap-3.5`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-sm font-semibold text-slate-900">
-            02. 模块化执行计划
-          </h2>
+          <h2 className={SECTION_HEAD}>02. 模块化执行计划</h2>
           <div className="flex items-center gap-2 text-xs tabular-nums">
             <span className="text-slate-600">共 {steps.length} 步</span>
             <span aria-hidden="true" className="text-slate-300">·</span>
@@ -287,6 +329,22 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
             <span className={totalWarnings > 0 ? 'text-amber-700 font-medium' : 'text-slate-500'}>
               告警 {totalWarnings}
             </span>
+            {steps.length > 0 && (
+              <>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, boolean> = {};
+                    if (!allCollapsed) steps.forEach((s) => (next[s.stepId] = true));
+                    setCollapsed(next);
+                  }}
+                  className="font-medium text-slate-500 hover:text-slate-900 whitespace-nowrap"
+                >
+                  {allCollapsed ? '全部展开' : '全部折叠'}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -310,7 +368,7 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
           <button
             type="button"
             onClick={() => onAddModule(selectedAddModule)}
-            className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+            className={BTN_GHOST}
           >
             <Plus className="w-3.5 h-3.5" />
             添加模块
@@ -331,6 +389,11 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
               const isExecuted = executedStepIds.includes(step.stepId);
               const blockCheck = checks.find((c) => c.severity === 'block');
               const warnCheck = checks.find((c) => c.severity === 'warn');
+              // A1-5：折叠只收参数与理由；被拦截或刚被编辑改动的步骤强制展开（看原因优先）
+              const isCollapsed =
+                !!collapsed[step.stepId] &&
+                status !== 'blocked' &&
+                !highlightStepIds?.includes(step.stepId);
 
               return (
                 <li
@@ -372,20 +435,42 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
                           </span>
                           {duplicateOf.get(step.stepId) !== undefined && (
                             <span
-                              className="font-mono text-[10px] font-semibold text-amber-700 bg-amber-100 border border-amber-300 rounded px-1 py-px whitespace-nowrap"
+                              className="font-mono text-[11px] font-semibold text-amber-700 bg-amber-100 border border-amber-300 rounded px-1 py-px whitespace-nowrap"
                               title="与先前步骤的模块与参数完全一致——多为模型幻觉输出，建议直接删除"
                             >
                               与第 {(duplicateOf.get(step.stepId) ?? 0) + 1} 步重复
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 text-xs text-slate-600 leading-snug">
-                          {step.rationale}
-                        </p>
+                        {!isCollapsed && (
+                          <p className="mt-0.5 text-xs text-slate-600 leading-snug">
+                            {step.rationale}
+                          </p>
+                        )}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsed((prev) => ({
+                            ...prev,
+                            [step.stepId]: !prev[step.stepId],
+                          }))
+                        }
+                        aria-expanded={!isCollapsed}
+                        aria-label={`${isCollapsed ? '展开' : '折叠'}步骤 ${index + 1} ${
+                          def?.name || step.moduleId
+                        }`}
+                        className="p-1 text-slate-400 hover:text-slate-900 rounded"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                       <button
                         type="button"
                         disabled={index === 0}
@@ -416,7 +501,7 @@ export const PlanBuilderPanel: React.FC<PlanBuilderPanelProps> = ({
                   </div>
 
                   {/* Configurable Parameters Grid */}
-                  {def && def.parameters.length > 0 && (
+                  {!isCollapsed && def && def.parameters.length > 0 && (
                     <div className="mt-2.5 pt-2.5 border-t border-slate-100 grid grid-cols-2 gap-2">
                       {def.parameters.map((param) => {
                         const inputId = `${step.stepId}-${param.key}`;

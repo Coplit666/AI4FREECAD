@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Grid, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { CadDocumentState, CadEntity } from '../core/cadTypes';
 import { describeEntity } from '../core/entityDescribe';
@@ -9,12 +9,26 @@ import {
   clampZoom,
 } from '../core/viewportMath';
 
+/** A2-1：卡片/区块标题/图层 chip/次级按钮的复用类名（与 App 同一套 slate 口径） */
+const CARD = 'flex flex-col bg-white border border-slate-200 rounded-xl overflow-hidden';
+const SECTION_HEAD = 'font-display text-sm font-semibold text-slate-900';
+const CHIP =
+  'px-2.5 py-1 text-xs font-mono rounded-md border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap';
+const BTN_GHOST =
+  'px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap inline-flex items-center gap-1.5';
+
 interface CadViewportProps {
   doc: CadDocumentState;
   onToggleLayer: (layerName: string) => void;
+  /** A1-3：计划已改、视口仍是上次提交图纸（改前基线）——画布上必须说清楚 */
+  baselineStale?: boolean;
 }
 
-export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) => {
+export const CadViewport: React.FC<CadViewportProps> = ({
+  doc,
+  onToggleLayer,
+  baselineStale = false,
+}) => {
   const [zoom, setZoom] = useState<number>(1.8);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [showGrid, setShowGrid] = useState<boolean>(true);
@@ -22,6 +36,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
   const [cursorCoord, setCursorCoord] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const svgRef = useRef<SVGSVGElement>(null);
 
   // K0-1：按全图包络自动取景（九类实体并集），实体集或包络变化即重取景
   const bounds = useMemo(() => documentBounds(doc.entities), [doc.entities]);
@@ -84,35 +99,110 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
     }
   };
 
+  // A3-1：滚轮缩放（原生监听——React 根上的 onWheel 是 passive，preventDefault 无效）。
+  // 以光标为中心：光标处世界坐标在缩放前后保持不动；不碰 fitKey，手动缩放不被自动取景覆盖。
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const deltaY = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      const nextZoom = clampZoom(zoom * Math.exp(-deltaY * 0.0015));
+      if (nextZoom === zoom) return;
+      const s = nextZoom / zoom;
+      const ctm = svg.getScreenCTM();
+      if (ctm) {
+        const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+        const originX = -viewWidth / 2 - pan.x;
+        const originY = -viewHeight / 2 - pan.y;
+        const nextOriginX = p.x - (p.x - originX) / s;
+        const nextOriginY = p.y - (p.y - originY) / s;
+        setPan({
+          x: -nextOriginX - 680 / nextZoom / 2,
+          y: -nextOriginY - 460 / nextZoom / 2,
+        });
+      }
+      setZoom(nextZoom);
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, [zoom, pan, viewWidth, viewHeight]);
+
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width;
-    const ny = (e.clientY - rect.top) / rect.height;
-    const wx = -viewWidth / 2 - pan.x + nx * viewWidth;
-    const wy = -(-viewHeight / 2 - pan.y + ny * viewHeight);
-    setCursorCoord({ x: Math.round(wx), y: Math.round(wy) });
+    // A3-2：用 CTM 换算——容器宽高比 ≠ viewBox（680:460）时存在 letterbox，
+    // 按 rect.width/viewWidth 归一会让坐标栏与拖拽手感一起失真。
+    const ctm = e.currentTarget.getScreenCTM();
+    if (ctm) {
+      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+      // 实体组带 scale(1,-1)：世界 Y = -SVG Y
+      setCursorCoord({ x: Math.round(p.x), y: Math.round(-p.y) });
+    } else {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      setCursorCoord({
+        x: Math.round(-viewWidth / 2 - pan.x + nx * viewWidth),
+        y: Math.round(-(-viewHeight / 2 - pan.y + ny * viewHeight)),
+      });
+    }
 
     if (isDragging) {
-      const dx = ((e.clientX - dragStart.x) / rect.width) * viewWidth;
-      const dy = ((e.clientY - dragStart.y) / rect.height) * viewHeight;
+      const scale = ctm
+        ? ctm.a
+        : e.currentTarget.getBoundingClientRect().width / viewWidth;
+      const dx = (e.clientX - dragStart.x) / scale;
+      const dy = (e.clientY - dragStart.y) / scale;
       setPan((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
       setDragStart({ x: e.clientX, y: e.clientY });
     }
   };
 
+  // A3-3：键盘平移/缩放/适配/取消选中（只挂 svg，不劫持输入框）
+  const handleKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    const step = (e.shiftKey ? 160 : 40) / zoom;
+    switch (e.key) {
+      case 'ArrowLeft':
+        setPan((p) => ({ ...p, x: p.x + step }));
+        break;
+      case 'ArrowRight':
+        setPan((p) => ({ ...p, x: p.x - step }));
+        break;
+      case 'ArrowUp':
+        setPan((p) => ({ ...p, y: p.y + step }));
+        break;
+      case 'ArrowDown':
+        setPan((p) => ({ ...p, y: p.y - step }));
+        break;
+      case '+':
+      case '=':
+        setZoom((z) => clampZoom(z * 1.25));
+        break;
+      case '-':
+      case '_':
+        setZoom((z) => clampZoom(z / 1.25));
+        break;
+      case '0':
+      case 'f':
+      case 'F':
+        handleFitView();
+        break;
+      case 'Escape':
+        setSelectedEntityId(null);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  };
+
   const formatEntitySummary = (entity: CadEntity): string => describeEntity(entity);
 
   return (
-    <section
-      aria-label="CAD 几何预览视口"
-      className="flex flex-col bg-white border border-slate-200 rounded-xl overflow-hidden"
-    >
+    <section aria-label="CAD 几何预览视口" className={CARD}>
       {/* Viewport Toolbar */}
       <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white">
         <div className="flex items-center gap-3 min-w-0">
-          <h2 className="font-display text-sm font-semibold text-slate-900 whitespace-nowrap">
-            确定性 CAD 几何视口
-          </h2>
+          <h2 className={`${SECTION_HEAD} whitespace-nowrap`}>确定性 CAD 几何视口</h2>
           <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
             实体 {doc.entities.length} 个 · 图层 {doc.layers.filter((l) => l.visible).length}/{doc.layers.length}
           </span>
@@ -153,7 +243,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
             type="button"
             onClick={handleFitView}
             aria-label="适配全图"
-            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap inline-flex items-center gap-1.5"
+            className={BTN_GHOST}
           >
             <Maximize2 className="w-3.5 h-3.5" />
             适配
@@ -171,7 +261,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
             onClick={() => onToggleLayer(layer.name)}
             aria-pressed={layer.visible}
             aria-label={`切换图层 ${layer.name} 可见性`}
-            className={`px-2.5 py-1 text-xs font-mono rounded-md border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+            className={`${CHIP} ${
               layer.visible
                 ? 'bg-white text-slate-800 border-slate-300'
                 : 'bg-slate-100 text-slate-400 border-slate-200'
@@ -183,12 +273,18 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
         ))}
       </div>
 
-      {/* Blueprint SVG Canvas */}
-      <div className="relative bg-slate-950 h-[440px] w-full select-none">
+      {/* Blueprint SVG Canvas（A2-3：高度随视口自适应，SVG meet 只会加 letterbox，不动取景数学） */}
+      <div className="relative bg-slate-950 h-[clamp(360px,calc(100vh-460px),720px)] w-full select-none">
         <svg
+          ref={svgRef}
           data-testid="cad-svg-canvas"
           viewBox={viewBox}
-          className={`w-full h-full ${isDragging ? 'cursor-grabbing' : 'cursor-crosshair'}`}
+          tabIndex={0}
+          aria-label="CAD 几何画布（方向键平移，+/- 缩放，0 适配，Esc 取消选中）"
+          className={`w-full h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
+            isDragging ? 'cursor-grabbing' : 'cursor-crosshair'
+          }`}
+          onKeyDown={handleKeyDown}
           onMouseDown={(e) => {
             setIsDragging(true);
             setDragStart({ x: e.clientX, y: e.clientY });
@@ -241,6 +337,10 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
               const color = layerColorMap.get(entity.layer) || '#F8FAFC';
               const isSelected = entity.id === selectedEntityId;
               const strokeColor = isSelected ? '#60A5FA' : color;
+              // A3-4：选中态除换色外加一圈发光，缩放到全图尺度时也能一眼找到
+              const selStyle = isSelected
+                ? { filter: 'drop-shadow(0 0 3px #60A5FA)' }
+                : undefined;
 
               if (entity.kind === 'plate') {
                 // M-M 场地要素观感：用地边界 = 虚线无填充（范围框，不是实体）；道路 = 浅填充
@@ -265,7 +365,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
                     }}
-                    className="cursor-pointer"
+                    className="cursor-pointer" style={selStyle}
                   />
                 );
               }
@@ -283,7 +383,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
                     }}
-                    className="cursor-pointer"
+                    className="cursor-pointer" style={selStyle}
                   >
                     <circle
                       cx={entity.cx}
@@ -345,7 +445,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
                     }}
-                    className="cursor-pointer"
+                    className="cursor-pointer" style={selStyle}
                   />
                 );
               }
@@ -369,7 +469,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
                     }}
-                    className="cursor-pointer"
+                    className="cursor-pointer" style={selStyle}
                   />
                 );
               }
@@ -390,7 +490,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
                     }}
-                    className="cursor-pointer"
+                    className="cursor-pointer" style={selStyle}
                   />
                 );
               }
@@ -411,7 +511,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
                     }}
-                    className="cursor-pointer"
+                    className="cursor-pointer" style={selStyle}
                   />
                 );
               }
@@ -449,7 +549,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       ev.stopPropagation();
                       setSelectedEntityId(entity.id);
                     }}
-                    className="cursor-pointer"
+                    className="cursor-pointer" style={selStyle}
                   />
                 );
               }
@@ -457,7 +557,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
               // 单行文本：SVG Y 轴已翻转（scale(1,-1)），文字需再翻回避免镜像
               if (entity.kind === 'text') {
                 return (
-                  <g key={entity.id} className="cursor-pointer">
+                  <g key={entity.id} className="cursor-pointer" style={selStyle}>
                     <text
                       x={entity.x}
                       y={-entity.y - entity.height / 3}
@@ -499,7 +599,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                         ev.stopPropagation();
                         setSelectedEntityId(entity.id);
                       }}
-                      className="cursor-pointer"
+                      className="cursor-pointer" style={selStyle}
                     >
                       <line x1={entity.x1} y1={entity.y1 - 2} x2={entity.x1} y2={dimY - 3} stroke={strokeColor} strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
                       <line x1={entity.x2} y1={entity.y2 - 2} x2={entity.x2} y2={dimY - 3} stroke={strokeColor} strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
@@ -529,7 +629,7 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                         ev.stopPropagation();
                         setSelectedEntityId(entity.id);
                       }}
-                      className="cursor-pointer"
+                      className="cursor-pointer" style={selStyle}
                     >
                       <line x1={entity.x1 + 2} y1={entity.y1} x2={dimX + 3} y2={entity.y1} stroke={strokeColor} strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
                       <line x1={entity.x2 + 2} y1={entity.y2} x2={dimX + 3} y2={entity.y2} stroke={strokeColor} strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
@@ -569,6 +669,13 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
             </div>
           </div>
         )}
+
+        {/* A1-3：计划已改而图纸未重跑——画布上必须说清"这是改前基线" */}
+        {baselineStale && doc.entities.length > 0 && (
+          <div className="absolute left-3 top-3 px-2.5 py-1 rounded-md bg-amber-950/90 border border-amber-500/60 text-[11px] font-medium text-amber-200 pointer-events-none">
+            改前基线 · 尚未反映当前计划
+          </div>
+        )}
       </div>
 
       {/* Bottom Coordinate & Entity Inspector Bar */}
@@ -579,9 +686,12 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
               <strong className="font-semibold text-slate-900">已选中实体：</strong>
               {formatEntitySummary(selectedEntity)} · 图层{' '}
               <span className="font-mono text-slate-800">{selectedEntity.layer}</span>
+              <span className="text-slate-400"> · Esc 取消选中</span>
             </span>
           ) : (
-            <span>提示：拖动可平移画布，点击任意几何图形可查看确定性参数。</span>
+            <span>
+              提示：拖动或方向键平移 · 滚轮缩放 · 点击任意几何图形可查看确定性参数。
+            </span>
           )}
         </div>
         <div className="font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0">

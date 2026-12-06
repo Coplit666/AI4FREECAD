@@ -1,0 +1,1010 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-06T04:44:27.409Z",
+    "engine": "ai4cad-command-center@0.1.0",
+    "sessionVersion": 8,
+    "presetId": "chemical-wastewater-pfd",
+    "presetTitle": "化工废水处理工艺流程图",
+    "prompt": "画化工废水处理站工艺流程图：调节池→中和反应池→混凝沉淀池→水解酸化池→接触氧化池→二沉池→排放口，构筑物 6000x4000，标注 \"进水 COD 800 → 出水 COD ≤ 80\"。",
+    "rulesCount": 13,
+    "rulesDigest": "86c18a9b7a38409f4d7908c35dbf4eceefd239c50631ede6168d9494e3867c18",
+    "rulesTreeDigest": "e5d75035d7129f8c",
+    "irSha256": "7e75ccacf43bd776d2149a612d10ba28ed4a8f7281851a88850c2fdf253059d3"
+  },
+  "rules": [
+    {
+      "id": "RULE_LAYER_CONVENTION",
+      "name": "标准图层命名约束",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_WORKPIECE_BOUNDS",
+      "name": "构筑物包络尺寸上限",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_GRID_SNAP",
+      "name": "工程模数网格吸附",
+      "severity": "warn"
+    },
+    {
+      "id": "RULE_TEXT_GEOMETRY",
+      "name": "工艺注释文本校验",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_LINE_GEOMETRY",
+      "name": "管线段长度校验",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_ELEVATION_RANGE",
+      "name": "标高数值域校验",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_WATER_QUALITY_VOCAB",
+      "name": "水质指标词表校验",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_PROCESS_SEQUENCE",
+      "name": "构筑物序列工艺合法性",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_PROCESS_SEQUENCE_REVIEW",
+      "name": "构筑物序列登记覆盖提示",
+      "severity": "warn"
+    },
+    {
+      "id": "RULE_ROUND_TANK_DIAMETER",
+      "name": "圆池直径上限",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_LAYOUT_NO_OVERLAP",
+      "name": "构筑物不重叠",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_PIPE_NO_CROSSING",
+      "name": "管线不穿第三方池体",
+      "severity": "block"
+    },
+    {
+      "id": "RULE_SITE_BOUNDS",
+      "name": "场地要素尺寸上限",
+      "severity": "block"
+    }
+  ],
+  "plan": {
+    "intentSummary": "确定性解析（零 LLM 调用）：工艺流程 7 个构筑物（①调节池→②中和反应池→③混凝沉淀池→④水解酸化池→⑤接触氧化池→⑥二沉池→⑦排放口），注释 \"进水 COD 800 → 出水 COD ≤ 80\"",
+    "stepCount": 14,
+    "steps": [
+      {
+        "stepId": "demo_step_1",
+        "moduleId": "DRAW_PROCESS_TANK",
+        "name": "工艺构筑物（池体框+名称）",
+        "rationale": "工艺构筑物 ①调节池（流程序列直出）",
+        "meta": "①调节池 · 6000×4000",
+        "params": {
+          "width": 6000,
+          "height": 4000,
+          "label": "①调节池",
+          "labelHeight": 300,
+          "offsetX": 0,
+          "offsetY": 0,
+          "layer": "CAD_TANK"
+        }
+      },
+      {
+        "stepId": "demo_step_2",
+        "moduleId": "DRAW_PROCESS_LINE",
+        "name": "工艺管线段",
+        "rationale": "①调节池 → ②中和反应池 连接管线（流程序列直出）",
+        "meta": "(3000,0) → (6000,0)",
+        "params": {
+          "x1": 3000,
+          "y1": 0,
+          "x2": 6000,
+          "y2": 0,
+          "layer": "CAD_PIPE"
+        }
+      },
+      {
+        "stepId": "demo_step_3",
+        "moduleId": "DRAW_PROCESS_TANK",
+        "name": "工艺构筑物（池体框+名称）",
+        "rationale": "工艺构筑物 ②中和反应池（流程序列直出）",
+        "meta": "②中和反应池 · 6000×4000",
+        "params": {
+          "width": 6000,
+          "height": 4000,
+          "label": "②中和反应池",
+          "labelHeight": 300,
+          "offsetX": 9000,
+          "offsetY": 0,
+          "layer": "CAD_TANK"
+        }
+      },
+      {
+        "stepId": "demo_step_4",
+        "moduleId": "DRAW_PROCESS_LINE",
+        "name": "工艺管线段",
+        "rationale": "②中和反应池 → ③混凝沉淀池 连接管线（流程序列直出）",
+        "meta": "(12000,0) → (15000,0)",
+        "params": {
+          "x1": 12000,
+          "y1": 0,
+          "x2": 15000,
+          "y2": 0,
+          "layer": "CAD_PIPE"
+        }
+      },
+      {
+        "stepId": "demo_step_5",
+        "moduleId": "DRAW_PROCESS_TANK",
+        "name": "工艺构筑物（池体框+名称）",
+        "rationale": "工艺构筑物 ③混凝沉淀池（流程序列直出）",
+        "meta": "③混凝沉淀池 · 6000×4000",
+        "params": {
+          "width": 6000,
+          "height": 4000,
+          "label": "③混凝沉淀池",
+          "labelHeight": 300,
+          "offsetX": 18000,
+          "offsetY": 0,
+          "layer": "CAD_TANK"
+        }
+      },
+      {
+        "stepId": "demo_step_6",
+        "moduleId": "DRAW_PROCESS_LINE",
+        "name": "工艺管线段",
+        "rationale": "③混凝沉淀池 → ④水解酸化池 连接管线（流程序列直出）",
+        "meta": "(21000,0) → (24000,0)",
+        "params": {
+          "x1": 21000,
+          "y1": 0,
+          "x2": 24000,
+          "y2": 0,
+          "layer": "CAD_PIPE"
+        }
+      },
+      {
+        "stepId": "demo_step_7",
+        "moduleId": "DRAW_PROCESS_TANK",
+        "name": "工艺构筑物（池体框+名称）",
+        "rationale": "工艺构筑物 ④水解酸化池（流程序列直出）",
+        "meta": "④水解酸化池 · 6000×4000",
+        "params": {
+          "width": 6000,
+          "height": 4000,
+          "label": "④水解酸化池",
+          "labelHeight": 300,
+          "offsetX": 27000,
+          "offsetY": 0,
+          "layer": "CAD_TANK"
+        }
+      },
+      {
+        "stepId": "demo_step_8",
+        "moduleId": "DRAW_PROCESS_LINE",
+        "name": "工艺管线段",
+        "rationale": "④水解酸化池 → ⑤接触氧化池 连接管线（流程序列直出）",
+        "meta": "(30000,0) → (33000,0)",
+        "params": {
+          "x1": 30000,
+          "y1": 0,
+          "x2": 33000,
+          "y2": 0,
+          "layer": "CAD_PIPE"
+        }
+      },
+      {
+        "stepId": "demo_step_9",
+        "moduleId": "DRAW_PROCESS_TANK",
+        "name": "工艺构筑物（池体框+名称）",
+        "rationale": "工艺构筑物 ⑤接触氧化池（流程序列直出）",
+        "meta": "⑤接触氧化池 · 6000×4000",
+        "params": {
+          "width": 6000,
+          "height": 4000,
+          "label": "⑤接触氧化池",
+          "labelHeight": 300,
+          "offsetX": 36000,
+          "offsetY": 0,
+          "layer": "CAD_TANK"
+        }
+      },
+      {
+        "stepId": "demo_step_10",
+        "moduleId": "DRAW_PROCESS_LINE",
+        "name": "工艺管线段",
+        "rationale": "⑤接触氧化池 → ⑥二沉池 连接管线（流程序列直出）",
+        "meta": "(39000,0) → (42000,0)",
+        "params": {
+          "x1": 39000,
+          "y1": 0,
+          "x2": 42000,
+          "y2": 0,
+          "layer": "CAD_PIPE"
+        }
+      },
+      {
+        "stepId": "demo_step_11",
+        "moduleId": "DRAW_PROCESS_TANK",
+        "name": "工艺构筑物（池体框+名称）",
+        "rationale": "工艺构筑物 ⑥二沉池（流程序列直出）",
+        "meta": "⑥二沉池 · 6000×4000",
+        "params": {
+          "width": 6000,
+          "height": 4000,
+          "label": "⑥二沉池",
+          "labelHeight": 300,
+          "offsetX": 45000,
+          "offsetY": 0,
+          "layer": "CAD_TANK"
+        }
+      },
+      {
+        "stepId": "demo_step_12",
+        "moduleId": "DRAW_PROCESS_LINE",
+        "name": "工艺管线段",
+        "rationale": "⑥二沉池 → ⑦排放口 连接管线（流程序列直出）",
+        "meta": "(48000,0) → (51000,0)",
+        "params": {
+          "x1": 48000,
+          "y1": 0,
+          "x2": 51000,
+          "y2": 0,
+          "layer": "CAD_PIPE"
+        }
+      },
+      {
+        "stepId": "demo_step_13",
+        "moduleId": "DRAW_PROCESS_TANK",
+        "name": "工艺构筑物（池体框+名称）",
+        "rationale": "工艺构筑物 ⑦排放口（流程序列直出）",
+        "meta": "⑦排放口 · 6000×4000",
+        "params": {
+          "width": 6000,
+          "height": 4000,
+          "label": "⑦排放口",
+          "labelHeight": 300,
+          "offsetX": 54000,
+          "offsetY": 0,
+          "layer": "CAD_TANK"
+        }
+      },
+      {
+        "stepId": "demo_step_14",
+        "moduleId": "ADD_TEXT_NOTE",
+        "name": "工艺注释文本",
+        "rationale": "工艺注释文本 \"进水 COD 800 → 出水 COD ≤ 80\"（确定性解析）",
+        "meta": "\"进水 COD 800 → 出水 COD ≤ 80\"",
+        "params": {
+          "content": "进水 COD 800 → 出水 COD ≤ 80",
+          "x": 0,
+          "y": 6000,
+          "height": 300,
+          "layer": "CAD_TEXT"
+        }
+      }
+    ]
+  },
+  "gate": {
+    "reject": {
+      "stepId": "demo_step_1",
+      "stepIndex": 1,
+      "moduleId": "DRAW_PROCESS_TANK",
+      "moduleName": "工艺构筑物（池体框+名称）",
+      "field": "labelHeight",
+      "fieldLabel": "名称字高",
+      "from": 300,
+      "to": 1200,
+      "totalBlocks": 1,
+      "totalWarnings": 0,
+      "block": {
+        "ruleId": "RULE_TEXT_GEOMETRY",
+        "ruleName": "工艺注释文本校验",
+        "message": "名称字高 1200 超出总图可读区间 [150, 600]。",
+        "field": "labelHeight",
+        "suggestedValue": 600
+      },
+      "blockedStepId": "demo_step_1",
+      "entitiesAfter": 0,
+      "commandsAfter": 0
+    },
+    "pass": {
+      "totalBlocks": 0,
+      "totalWarnings": 0,
+      "labelHeight": 600
+    }
+  },
+  "exec": {
+    "executedSteps": 14,
+    "entityCount": 21,
+    "layerCount": 8,
+    "layers": [
+      {
+        "name": "CAD_TANK",
+        "color": "#10B981",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_PIPE",
+        "color": "#22D3EE",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_TEXT",
+        "color": "#94A3B8",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_CENTER",
+        "color": "#FB7185",
+        "lineType": "CENTER",
+        "visible": true
+      },
+      {
+        "name": "CAD_DIM",
+        "color": "#FBBF24",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_ELEV",
+        "color": "#FBBF24",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_SITE",
+        "color": "#A78BFA",
+        "lineType": "DASHED",
+        "visible": true
+      },
+      {
+        "name": "CAD_ROAD",
+        "color": "#F59E0B",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      }
+    ],
+    "entities": [
+      {
+        "id": "tank_demo_step_1",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": -3000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "demo_step_1"
+      },
+      {
+        "id": "tanklabel_demo_step_1",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": -1200,
+        "y": -300,
+        "height": 600,
+        "content": "①调节池",
+        "sourceStepId": "demo_step_1"
+      },
+      {
+        "id": "pipe_demo_step_2",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 3000,
+        "y1": 0,
+        "x2": 6000,
+        "y2": 0,
+        "sourceStepId": "demo_step_2"
+      },
+      {
+        "id": "tank_demo_step_3",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 6000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "demo_step_3"
+      },
+      {
+        "id": "tanklabel_demo_step_3",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 8100,
+        "y": -150,
+        "height": 300,
+        "content": "②中和反应池",
+        "sourceStepId": "demo_step_3"
+      },
+      {
+        "id": "pipe_demo_step_4",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 12000,
+        "y1": 0,
+        "x2": 15000,
+        "y2": 0,
+        "sourceStepId": "demo_step_4"
+      },
+      {
+        "id": "tank_demo_step_5",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 15000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "demo_step_5"
+      },
+      {
+        "id": "tanklabel_demo_step_5",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 17100,
+        "y": -150,
+        "height": 300,
+        "content": "③混凝沉淀池",
+        "sourceStepId": "demo_step_5"
+      },
+      {
+        "id": "pipe_demo_step_6",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 21000,
+        "y1": 0,
+        "x2": 24000,
+        "y2": 0,
+        "sourceStepId": "demo_step_6"
+      },
+      {
+        "id": "tank_demo_step_7",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 24000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "demo_step_7"
+      },
+      {
+        "id": "tanklabel_demo_step_7",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 26100,
+        "y": -150,
+        "height": 300,
+        "content": "④水解酸化池",
+        "sourceStepId": "demo_step_7"
+      },
+      {
+        "id": "pipe_demo_step_8",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 30000,
+        "y1": 0,
+        "x2": 33000,
+        "y2": 0,
+        "sourceStepId": "demo_step_8"
+      },
+      {
+        "id": "tank_demo_step_9",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 33000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "demo_step_9"
+      },
+      {
+        "id": "tanklabel_demo_step_9",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 35100,
+        "y": -150,
+        "height": 300,
+        "content": "⑤接触氧化池",
+        "sourceStepId": "demo_step_9"
+      },
+      {
+        "id": "pipe_demo_step_10",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 39000,
+        "y1": 0,
+        "x2": 42000,
+        "y2": 0,
+        "sourceStepId": "demo_step_10"
+      },
+      {
+        "id": "tank_demo_step_11",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 42000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "demo_step_11"
+      },
+      {
+        "id": "tanklabel_demo_step_11",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 44400,
+        "y": -150,
+        "height": 300,
+        "content": "⑥二沉池",
+        "sourceStepId": "demo_step_11"
+      },
+      {
+        "id": "pipe_demo_step_12",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 48000,
+        "y1": 0,
+        "x2": 51000,
+        "y2": 0,
+        "sourceStepId": "demo_step_12"
+      },
+      {
+        "id": "tank_demo_step_13",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 51000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "demo_step_13"
+      },
+      {
+        "id": "tanklabel_demo_step_13",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 53400,
+        "y": -150,
+        "height": 300,
+        "content": "⑦排放口",
+        "sourceStepId": "demo_step_13"
+      },
+      {
+        "id": "text_demo_step_14",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 0,
+        "y": 6000,
+        "height": 300,
+        "content": "进水 COD 800 → 出水 COD ≤ 80",
+        "sourceStepId": "demo_step_14"
+      }
+    ],
+    "commandLog": [
+      {
+        "moduleId": "DRAW_PROCESS_TANK",
+        "summary": "生成工艺构筑物 ①调节池（6000×4000 图形单位）",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TANK\" \"\" \"_RECTANG\" \"-3000,-2000\" \"3000,2000\") (command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"-1200,-300\" 600 \"①调节池\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_LINE",
+        "summary": "生成工艺管线段 (3000, 0) → (6000, 0)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_PIPE\" \"\" \"_LINE\" \"3000,0\" \"6000,0\" \"\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_TANK",
+        "summary": "生成工艺构筑物 ②中和反应池（6000×4000 图形单位）",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TANK\" \"\" \"_RECTANG\" \"6000,-2000\" \"12000,2000\") (command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"8100,-150\" 300 \"②中和反应池\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_LINE",
+        "summary": "生成工艺管线段 (12000, 0) → (15000, 0)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_PIPE\" \"\" \"_LINE\" \"12000,0\" \"15000,0\" \"\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_TANK",
+        "summary": "生成工艺构筑物 ③混凝沉淀池（6000×4000 图形单位）",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TANK\" \"\" \"_RECTANG\" \"15000,-2000\" \"21000,2000\") (command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"17100,-150\" 300 \"③混凝沉淀池\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_LINE",
+        "summary": "生成工艺管线段 (21000, 0) → (24000, 0)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_PIPE\" \"\" \"_LINE\" \"21000,0\" \"24000,0\" \"\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_TANK",
+        "summary": "生成工艺构筑物 ④水解酸化池（6000×4000 图形单位）",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TANK\" \"\" \"_RECTANG\" \"24000,-2000\" \"30000,2000\") (command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"26100,-150\" 300 \"④水解酸化池\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_LINE",
+        "summary": "生成工艺管线段 (30000, 0) → (33000, 0)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_PIPE\" \"\" \"_LINE\" \"30000,0\" \"33000,0\" \"\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_TANK",
+        "summary": "生成工艺构筑物 ⑤接触氧化池（6000×4000 图形单位）",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TANK\" \"\" \"_RECTANG\" \"33000,-2000\" \"39000,2000\") (command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"35100,-150\" 300 \"⑤接触氧化池\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_LINE",
+        "summary": "生成工艺管线段 (39000, 0) → (42000, 0)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_PIPE\" \"\" \"_LINE\" \"39000,0\" \"42000,0\" \"\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_TANK",
+        "summary": "生成工艺构筑物 ⑥二沉池（6000×4000 图形单位）",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TANK\" \"\" \"_RECTANG\" \"42000,-2000\" \"48000,2000\") (command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"44400,-150\" 300 \"⑥二沉池\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_LINE",
+        "summary": "生成工艺管线段 (48000, 0) → (51000, 0)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_PIPE\" \"\" \"_LINE\" \"48000,0\" \"51000,0\" \"\")"
+      },
+      {
+        "moduleId": "DRAW_PROCESS_TANK",
+        "summary": "生成工艺构筑物 ⑦排放口（6000×4000 图形单位）",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TANK\" \"\" \"_RECTANG\" \"51000,-2000\" \"57000,2000\") (command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"53400,-150\" 300 \"⑦排放口\")"
+      },
+      {
+        "moduleId": "ADD_TEXT_NOTE",
+        "summary": "生成工艺注释文本 \"进水 COD 800 → 出水 COD ≤ 80\" @ (0, 6000)",
+        "lispCommand": "(command \"_-LAYER\" \"_S\" \"CAD_TEXT\" \"\" \"_TEXT\" \"0,6000\" 300 \"进水 COD 800 → 出水 COD ≤ 80\")"
+      }
+    ],
+    "bounds": {
+      "minX": -3000,
+      "minY": -2000,
+      "maxX": 57000,
+      "maxY": 6300
+    },
+    "fit": {
+      "zoom": 0.009519999999999999,
+      "pan": {
+        "x": -27000,
+        "y": -2150
+      }
+    },
+    "grid": {
+      "pitch": 10000,
+      "minor": 2000
+    },
+    "view": {
+      "canvas": {
+        "w": 1096,
+        "h": 240
+      },
+      "viewBox": "-8714.285714285717 -9970.646506777895 71428.57142857143 15641.293013555789",
+      "x": -8714.285714285717,
+      "y": -9970.646506777895,
+      "viewW": 71428.57142857143,
+      "viewH": 15641.293013555789,
+      "scale": 0.015343999999999998,
+      "margin": 0.08,
+      "grid": {
+        "pitch": 10000,
+        "minor": 2000,
+        "minorStroke": 52.1376433785193,
+        "majorStroke": 78.20646506777894
+      },
+      "cross": 651.7205422314912,
+      "crossStroke": 52.1376433785193
+    }
+  },
+  "dxf": {
+    "status": "green",
+    "ir": {
+      "entities": 21,
+      "layers": 8,
+      "census": {
+        "line": 6,
+        "plate": 7,
+        "text": 8
+      },
+      "sha256": "7e75ccacf43bd776d2149a612d10ba28ed4a8f7281851a88850c2fdf253059d3"
+    },
+    "dxf": {
+      "entities": 21
+    },
+    "reconcile": {
+      "status": "green",
+      "ir_total": 21,
+      "dxf_total": 21,
+      "matched": 21,
+      "missing": [],
+      "extra": [],
+      "notes": []
+    }
+  },
+  "roundtrip": {
+    "status": "loaded",
+    "entities_imported": 21,
+    "layers_imported": 8,
+    "unrecognized": [],
+    "layers": [
+      {
+        "name": "CAD_TANK",
+        "color": "#10B981",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_PIPE",
+        "color": "#22D3EE",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_TEXT",
+        "color": "#94A3B8",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_CENTER",
+        "color": "#FB7185",
+        "lineType": "CENTER",
+        "visible": true
+      },
+      {
+        "name": "CAD_DIM",
+        "color": "#FBBF24",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_ELEV",
+        "color": "#FBBF24",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      },
+      {
+        "name": "CAD_SITE",
+        "color": "#A78BFA",
+        "lineType": "DASHED",
+        "visible": true
+      },
+      {
+        "name": "CAD_ROAD",
+        "color": "#F59E0B",
+        "lineType": "CONTINUOUS",
+        "visible": true
+      }
+    ],
+    "entities": [
+      {
+        "id": "dxf_92",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": -3000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_93",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": -1200,
+        "y": -300,
+        "height": 600,
+        "content": "①调节池",
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_94",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 3000,
+        "y1": 0,
+        "x2": 6000,
+        "y2": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_95",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 6000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_96",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 8100,
+        "y": -150,
+        "height": 300,
+        "content": "②中和反应池",
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_97",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 12000,
+        "y1": 0,
+        "x2": 15000,
+        "y2": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_98",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 15000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_99",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 17100,
+        "y": -150,
+        "height": 300,
+        "content": "③混凝沉淀池",
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_9A",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 21000,
+        "y1": 0,
+        "x2": 24000,
+        "y2": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_9B",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 24000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_9C",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 26100,
+        "y": -150,
+        "height": 300,
+        "content": "④水解酸化池",
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_9D",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 30000,
+        "y1": 0,
+        "x2": 33000,
+        "y2": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_9E",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 33000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_9F",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 35100,
+        "y": -150,
+        "height": 300,
+        "content": "⑤接触氧化池",
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_A0",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 39000,
+        "y1": 0,
+        "x2": 42000,
+        "y2": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_A1",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 42000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_A2",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 44400,
+        "y": -150,
+        "height": 300,
+        "content": "⑥二沉池",
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_A3",
+        "kind": "line",
+        "layer": "CAD_PIPE",
+        "x1": 48000,
+        "y1": 0,
+        "x2": 51000,
+        "y2": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_A4",
+        "kind": "plate",
+        "layer": "CAD_TANK",
+        "x": 51000,
+        "y": -2000,
+        "width": 6000,
+        "height": 4000,
+        "cornerRadius": 0,
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_A5",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 53400,
+        "y": -150,
+        "height": 300,
+        "content": "⑦排放口",
+        "sourceStepId": "dxf2ir"
+      },
+      {
+        "id": "dxf_A6",
+        "kind": "text",
+        "layer": "CAD_TEXT",
+        "x": 0,
+        "y": 6000,
+        "height": 300,
+        "content": "进水 COD 800 → 出水 COD ≤ 80",
+        "sourceStepId": "dxf2ir"
+      }
+    ]
+  }
+}
