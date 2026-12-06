@@ -724,7 +724,62 @@ test('M-M 管线穿池门禁：K1-07 编辑结果（把二沉池移到 63000）�
   assert.equal(exec.nextDoc.entities.length, 0);
 });
 
-/* ---------- M-M：场地要素 v1（用地边界 / 道路 / 方位标） ---------- */
+/* ---------- M-N：平面布置自动排布（单排 / 两排蛇形） ---------- */
+
+test('M-N 自动排布：两排蛇形产出的计划零 block、零穿池、零重叠（跨排连线同 x 竖向）', () => {
+  const plan = parseSkeletonPlan(
+    '平面布置：两排布置 调节池→中和反应池→混凝沉淀池→圆形二沉池 直径 12000→排放口。'
+  );
+  assert.ok(plan, '两排布置句式必须被解析器命中');
+  const steps: PlanStep[] = plan!.steps.map((s, i) => ({
+    ...s,
+    stepId: `step_${i + 1}`,
+    status: 'pending',
+  })) as PlanStep[];
+
+  const res = validatePlanDeterministically(steps, INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+  assert.equal(res.totalBlocks, 0, '蛇形排布不得触发任何门禁');
+  assert.equal(mmCrossings(res).length, 0, '跨排连线同 x 竖向，不得穿第三方池体');
+
+  // 蛇形：首排左→右、次排右→左；跨排那一对同 x
+  const tanks = steps.filter((s) => s.moduleId === 'DRAW_PROCESS_TANK' || s.moduleId === 'DRAW_ROUND_TANK');
+  assert.equal(tanks.length, 5);
+  const ys = tanks.map((s) => Number(s.params.offsetY));
+  assert.equal(ys[0], 0);
+  assert.equal(ys[1], 0);
+  assert.equal(ys[2], 0);
+  assert.ok(ys[3] < 0 && ys[4] < 0, '次排在下方');
+  assert.equal(Number(tanks[2].params.offsetX), Number(tanks[3].params.offsetX), '跨排那一对必须同 x');
+
+  const exec = executeFullPlan(createInitialDocumentState(), steps, INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  assert.ok(exec.nextDoc.entities.length > 0);
+});
+
+test('M-N 自动排布：单排布置与 PFD 骨架等距排布逐字节同构', () => {
+  const single = parseSkeletonPlan('平面布置：单排布置 调节池→中和反应池→混凝沉淀池。');
+  const pfd = parseSkeletonPlan('调节池→中和反应池→混凝沉淀池');
+  assert.ok(single && pfd);
+  assert.deepStrictEqual(
+    single!.steps.map((s) => ({ moduleId: s.moduleId, params: s.params })),
+    pfd!.steps.map((s) => ({ moduleId: s.moduleId, params: s.params })),
+    '单排布置与 PFD 序列直出必须同构（列距口径一致）'
+  );
+});
+
+test('M-N 自动排布：排布声明与显式坐标互斥；未登记形态与间距滥用一律 fail-closed', () => {
+  // 声明 + 坐标 → 互斥拒绝
+  assert.equal(parseSkeletonPlan('平面布置：两排布置 调节池 (0,0) → 中和反应池 (15000,0)。'), null);
+  // 未登记形态（环形）
+  assert.equal(parseSkeletonPlan('平面布置：环形布置 调节池→中和反应池→二沉池。'), null);
+  // 带坐标句式不接受间距覆盖
+  assert.equal(parseSkeletonPlan('平面布置：调节池 (0,0) → 中和反应池 (15000,0)，列距 20000。'), null);
+  // 自动排布段数不足
+  assert.equal(parseSkeletonPlan('平面布置：两排布置 调节池。'), null);
+  // 回归护栏：带坐标句式行为不变
+  const withCoords = parseSkeletonPlan('平面布置：调节池 (0,0) → 中和反应池 (15000,0)。');
+  assert.ok(withCoords, '带坐标句式必须仍然命中');
+});
 
 test('M-M 场地要素：用地边界产出单个 plate，落虚线图层 CAD_SITE', () => {
   const site = createPlanStepFromModule('DRAW_SITE_BOUNDARY', 's1', '用地边界', {

@@ -462,6 +462,124 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     note: '缺位置 → fail-closed（no-anchor）',
   },
 
+  // ===== N 桶：平面布置自动排布（M-N，单排 / 两排蛇形，规则表见 core/layoutArrange.ts）=====
+  {
+    id: 'N-01',
+    category: 'variant',
+    prompt: '平面布置：单排布置 调节池→中和反应池→混凝沉淀池→二沉池→排放口。',
+    expect: [
+      tank('①调节池', 0),
+      pline(3000, 0, 6000, 0),
+      tank('②中和反应池', 9000),
+      pline(12000, 0, 15000, 0),
+      tank('③混凝沉淀池', 18000),
+      pline(21000, 0, 24000, 0),
+      tank('④二沉池', 27000),
+      pline(30000, 0, 33000, 0),
+      tank('⑤排放口', 36000),
+    ],
+    note: '单排布置：与 PFD 骨架等距排布逐字节同构（列距 = 最大池宽 6000 + GAP_X 3000）',
+  },
+  {
+    id: 'N-02',
+    category: 'combo',
+    prompt: '平面布置：两排布置 调节池→中和反应池→混凝沉淀池→二沉池→排放口。',
+    expect: [
+      tank('①调节池', 0, 0),
+      pline(3000, 0, 6000, 0),
+      tank('②中和反应池', 9000, 0),
+      pline(12000, 0, 15000, 0),
+      tank('③混凝沉淀池', 18000, 0),
+      pline(18000, -2000, 18000, -8000),
+      tank('④二沉池', 18000, -10000),
+      pline(15000, -10000, 12000, -10000),
+      tank('⑤排放口', 9000, -10000),
+    ],
+    note: '两排蛇形：perRow=3，首排左→右（y=0）、次排右→左（y=-10000）；③→④ 跨排连线同 x 竖向，天然不穿池',
+  },
+  {
+    id: 'N-03',
+    category: 'variant',
+    prompt: '平面布置：两排布置 调节池→圆形二沉池 直径 12000→排放口。',
+    expect: [
+      tank('①调节池', 0, 0),
+      pline(3000, 0, 9000, 0),
+      roundTank('②二沉池', 12000, 15000, 0),
+      pline(15000, -6000, 15000, -16000),
+      tank('③排放口', 15000, -18000),
+    ],
+    note: '两排蛇形 + 圆池：圆池归一外接方框后列距 = 12000 + 3000 = 15000、行距 = 12000 + 6000 = 18000；perRow=2，②→③ 跨排连线仍同 x 竖向',
+  },
+  {
+    id: 'N-04',
+    category: 'omission',
+    prompt: '平面布置：单排布置 调节池→中和反应池→排放口，列距 20000。',
+    expect: [
+      tank('①调节池', 0),
+      pline(3000, 0, 17000, 0),
+      tank('②中和反应池', 20000),
+      pline(23000, 0, 37000, 0),
+      tank('③排放口', 40000),
+    ],
+    note: '列距显式覆盖（从句形式先剥离，不污染末段名称抽取）',
+  },
+  {
+    id: 'N-05',
+    category: 'omission',
+    prompt: '平面布置：两排布置 调节池→中和反应池→排放口，行距 20m。',
+    expect: [
+      tank('①调节池', 0, 0),
+      pline(3000, 0, 6000, 0),
+      tank('②中和反应池', 9000, 0),
+      pline(9000, -2000, 9000, -18000),
+      tank('③排放口', 9000, -20000),
+    ],
+    note: '行距显式覆盖 + 米单位 ×1000（20m → 20000）',
+  },
+  {
+    id: 'N-06',
+    category: 'negative',
+    prompt: '平面布置：两排布置 调节池 (0,0) → 中和反应池 (15000,0)。',
+    expect: null,
+    note: '排布声明与显式坐标互斥 → fail-closed（不猜用哪一套）',
+  },
+  {
+    id: 'N-07',
+    category: 'negative',
+    prompt: '平面布置：环形布置 调节池→中和反应池→二沉池。',
+    expect: null,
+    note: '未登记的排布形态 → fail-closed（规则表只认单排/两排，不得由 LLM 临场扩表）',
+  },
+  {
+    id: 'N-08',
+    category: 'negative',
+    prompt: '平面布置：调节池 (0,0) → 中和反应池 (15000,0)，列距 20000。',
+    expect: null,
+    note: '带坐标句式不接受间距覆盖 → fail-closed（不静默忽略用户参数）',
+  },
+  {
+    id: 'N-09',
+    category: 'negative',
+    prompt: '平面布置：两排布置 调节池。',
+    expect: null,
+    note: '自动排布段数 < 2 → fail-closed',
+  },
+  {
+    id: 'N-10',
+    category: 'combo',
+    prompt: '平面布置：两排布置 调节池→中和反应池→混凝沉淀池→二沉池，带流向箭头。',
+    expect: [
+      tank('①调节池', 0, 0),
+      pline(3000, 0, 6000, 0, 'CAD_PIPE', undefined, 'mid'),
+      tank('②中和反应池', 9000, 0),
+      pline(9000, -2000, 9000, -8000, 'CAD_PIPE', undefined, 'mid'),
+      tank('③混凝沉淀池', 9000, -10000),
+      pline(6000, -10000, 3000, -10000, 'CAD_PIPE', undefined, 'mid'),
+      tank('④二沉池', 0, -10000),
+    ],
+    note: '自动排布 + 流向箭头 opt-in：4 池 perRow=2，②→③ 跨排竖向管线与 ③→④ 次排右→左管线同样派生箭头（轴对齐）',
+  },
+
   // ===== J3 桶：高程图（M-J，标高符号 ▽/EL 序列/米级映射）=====
   {
     id: 'J3-01',
@@ -530,6 +648,10 @@ export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }
     label: '场地要素',
     prompt: '用地边界 60m x 40m 在 (20000,10000)，道路从 (0,-8000) 到 (60000,-8000) 宽 6000，指北针 在 (55000,35000)。',
   },
+  {
+    label: '平面布置（两排自动排布）',
+    prompt: '平面布置：两排布置 调节池→中和反应池→混凝沉淀池→圆形二沉池 直径 12000→排放口，带流向箭头。',
+  },
 ];
 
 /** K3 编辑引导卡素材：受控编辑句式模板（按计划里的构筑物名一键填入） */
@@ -544,7 +666,8 @@ export const SKELETON_EDIT_TEMPLATES: Array<{ label: string; prompt: (tank: stri
 export const SKELETON_MISS_HINTS: Record<string, string> = {
   'empty-prompt': '提示为空',
   'edit-intent': '该编辑句式不在受控清单',
-  'layout-incomplete': '平面布置句式不完整——每段都须是「[圆形]名称 [直径/尺寸] (x, y)」且至少 2 段',
+  'layout-incomplete':
+    '平面布置句式不完整——带坐标：每段须是「[圆形]名称 [直径/尺寸] (x, y)」；自动排布：前缀「单排布置 / 两排布置」+ 每段「[圆形]名称 [直径/尺寸]」（两者互斥，可加「行距 N / 列距 N」）；两种都至少 2 段',
   'no-anchor': '未识别到工艺锚点——可用句式：构筑物序列（A→B→C）、单构筑物（8000x5000 的调节池）、管线（从 (x,y) 到 (x,y)）、引号注释文本',
   unknown: '提示句式超出骨架词汇',
 };

@@ -15,6 +15,9 @@
  *    管线段：  "管线从 (3000,0) 到 (6000,0)"
  *    中心线：  "生成中心线"（依附最新基准构筑物）
  *    尺寸标注："水平外廓标注" / "垂直高度标注"（依附最新基准构筑物）
+ *    平面布置（带坐标）："平面布置：A (x,y) → B (x,y)"（任一段缺坐标即 layout-incomplete）
+ *    自动排布（M-N）：  "平面布置：两排布置 A → B → C"（前缀声明单排/两排；与显式坐标互斥；
+ *                      可加"行距 N / 列距 N"覆盖缺省间距；规则表见 core/layoutArrange.ts）
  *
  *  编辑/删除类请求（"把调节池宽度改成…"）不做骨架创建——fail-closed 回退 LLM。
  *  单位口径：图形单位 mm（1m = 1000）；流程图为示意图，不做比例语义。
@@ -24,6 +27,7 @@
  */
 
 import { buildLinkParams, seqNumber } from '../core/planLinks';
+import { arrange, type ArrangeMode } from '../core/layoutArrange';
 
 export interface SkeletonStep {
   moduleId: string;
@@ -277,17 +281,26 @@ interface LayoutItem {
   diameter: number | null;
   width: number;
   height: number;
-  x: number;
-  y: number;
+  x?: number;
+  y?: number;
 }
 
-/** 段 = [圆形]名称 [直径 N | 宽x高] (x, y)；缺坐标或名称 → null（fail-closed）。 */
-function parseLayoutSegment(seg: string): LayoutItem | null {
+/**
+ * 段 = [圆形]名称 [直径 N | 宽x高] [(x, y)]。
+ * requireCoord=true ：缺坐标即 null（带坐标句式，fail-closed）。
+ * requireCoord=false：出现坐标即 null（自动排布句式——**排布声明与显式坐标互斥**，不猜）。
+ */
+function parseLayoutSegment(seg: string, requireCoord: boolean): LayoutItem | null {
   const coord = LAYOUT_COORD_RE.exec(seg);
-  if (!coord) return null;
-  const x = Number(coord[1]);
-  const y = Number(coord[2]);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (requireCoord && !coord) return null;
+  if (!requireCoord && coord) return null;
+  let x: number | undefined;
+  let y: number | undefined;
+  if (coord) {
+    x = Number(coord[1]);
+    y = Number(coord[2]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  }
   const rest = seg.replace(LAYOUT_COORD_RE, ' ').trim();
   const roundHit = extractRoundTank(rest);
   const name = roundHit ? roundHit.name : extractTankName(rest);
@@ -300,17 +313,52 @@ function parseLayoutSegment(seg: string): LayoutItem | null {
     diameter,
     width: roundHit ? diameter! : (size?.w ?? 6000),
     height: roundHit ? diameter! : (size?.h ?? 4000),
-    x,
-    y,
+    ...(x === undefined ? {} : { x, y }),
   };
+}
+
+/** M-N 排布声明（前缀）：只认人工登记的 单排 / 两排；未登记形态一律 fail-closed。 */
+const ARRANGE_DECL_RE = /^\s*(单排|两排)\s*布置\s*/;
+/** M-N 行距/列距显式覆盖（从句形式）：先剥离再切段，避免污染末段名称抽取 */
+const PITCH_RE = new RegExp(`(行距|列距)\\s*(?:为|是|=|:)?\\s*(${NUM})\\s*(m|米)?`, 'g');
+
+function extractPitches(text: string): { rowPitch?: number; colPitch?: number; rest: string } {
+  let rowPitch: number | undefined;
+  let colPitch: number | undefined;
+  const rest = text.replace(PITCH_RE, (_m, kind: string, num: string, unit?: string) => {
+    const v = scaleLen(num, unit);
+    if (Number.isFinite(v) && v > 0) {
+      if (kind === '行距') rowPitch = v;
+      else colPitch = v;
+    }
+    return ' ';
+  });
+  return { rowPitch, colPitch, rest };
 }
 
 function parseLayoutPlan(text: string): SkeletonParseResult {
   const wantArrow = ARROW_OPTIN_RE.test(text) ? 'mid' : undefined;
-  const body = text.replace(
+  let body = text.replace(
     /^(?:请|帮我|画|绘制|设计|生成)?\s*(?:平面布置图|平面布置|布置图)\s*[：:]?\s*/,
     ''
   );
+  const decl = ARRANGE_DECL_RE.exec(body);
+  const mode: ArrangeMode | null = decl ? (decl[1] === '两排' ? 'double' : 'single') : null;
+  if (decl) body = body.slice(decl[0].length);
+  const pitches = extractPitches(body);
+  body = pitches.rest;
+
+  // 行距/列距只对自动排布生效；带坐标句式不接受间距覆盖（不静默忽略用户参数）
+  if (!mode && (pitches.rowPitch !== undefined || pitches.colPitch !== undefined)) {
+    return {
+      plan: null,
+      miss: {
+        reason: 'layout-incomplete',
+        detail: '行距/列距只对自动排布生效；带显式坐标的平面布置不接受间距覆盖',
+      },
+    };
+  }
+
   const segs = body
     .split(/\s*(?:→|->)\s*/)
     .map((s) => s.trim())
@@ -318,22 +366,39 @@ function parseLayoutPlan(text: string): SkeletonParseResult {
   if (segs.length < 2) {
     return {
       plan: null,
-      miss: { reason: 'layout-incomplete', detail: '平面布置至少需要 2 个带坐标的构筑物' },
+      miss: {
+        reason: 'layout-incomplete',
+        detail: mode ? '自动排布至少需要 2 个构筑物' : '平面布置至少需要 2 个带坐标的构筑物',
+      },
     };
   }
   const items: LayoutItem[] = [];
   for (const seg of segs) {
-    const item = parseLayoutSegment(seg);
+    const item = parseLayoutSegment(seg, mode === null);
     if (!item) {
       return {
         plan: null,
         miss: {
           reason: 'layout-incomplete',
-          detail: `段「${seg}」不是「[圆形]名称 [直径/尺寸] (x, y)」形状`,
+          detail: mode
+            ? `段「${seg}」不是「[圆形]名称 [直径/尺寸]」形状，或与排布声明冲突（排布声明与显式坐标互斥）`
+            : `段「${seg}」不是「[圆形]名称 [直径/尺寸] (x, y)」形状`,
         },
       };
     }
     items.push(item);
+  }
+
+  // M-N 自动排布：池心坐标由规则算出（规则表见 core/layoutArrange.ts）
+  if (mode) {
+    const points = arrange(
+      items.map((it) => ({ width: it.width, height: it.height })),
+      { mode, colPitch: pitches.colPitch, rowPitch: pitches.rowPitch }
+    );
+    items.forEach((it, i) => {
+      it.x = points[i].x;
+      it.y = points[i].y;
+    });
   }
 
   const steps: SkeletonStep[] = [];
@@ -345,8 +410,8 @@ function parseLayoutPlan(text: string): SkeletonParseResult {
         rationale: `${seqNumber(i - 1)}${prev.name} → ${seqNumber(i)}${it.name} 连接管线（平面布置直出）`,
         enabled: true,
         params: buildLinkParams(
-          { offsetX: prev.x, offsetY: prev.y, width: prev.width, height: prev.height },
-          { offsetX: it.x, offsetY: it.y, width: it.width, height: it.height },
+          { offsetX: prev.x!, offsetY: prev.y!, width: prev.width, height: prev.height },
+          { offsetX: it.x!, offsetY: it.y!, width: it.width, height: it.height },
           false,
           wantArrow
         ),
@@ -363,8 +428,8 @@ function parseLayoutPlan(text: string): SkeletonParseResult {
               diameter: it.diameter!,
               label,
               labelHeight: 300,
-              offsetX: it.x,
-              offsetY: it.y,
+              offsetX: it.x!,
+              offsetY: it.y!,
               layer: 'CAD_TANK',
             },
           }
@@ -377,8 +442,8 @@ function parseLayoutPlan(text: string): SkeletonParseResult {
               height: it.height,
               label,
               labelHeight: 300,
-              offsetX: it.x,
-              offsetY: it.y,
+              offsetX: it.x!,
+              offsetY: it.y!,
               layer: 'CAD_TANK',
             },
           }
@@ -387,7 +452,7 @@ function parseLayoutPlan(text: string): SkeletonParseResult {
 
   return {
     plan: {
-      intentSummary: `确定性解析（零 LLM 调用）：平面布置 ${items.length} 个构筑物（${items
+      intentSummary: `确定性解析（零 LLM 调用）：平面布置${mode ? `（${decl![1]}布置自动排布）` : ''} ${items.length} 个构筑物（${items
         .map((it, i) => `${seqNumber(i)}${it.name}(${it.x},${it.y})`)
         .join('→')}）`,
       steps,
