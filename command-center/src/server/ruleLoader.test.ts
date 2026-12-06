@@ -16,7 +16,8 @@ import {
 import { INITIAL_CAD_MODULES, INITIAL_DETERMINISTIC_RULES } from '../core/cadCatalog';
 import { createInitialDocumentState, validatePlanDeterministically, validateStepAgainstContext } from '../core/deterministicEngine';
 import { processSequenceFullyRegistered, processSequenceLegal, waterQualityVocabularyOk } from '../core/domainRules';
-import { noOverlapOfPlan } from '../core/layoutRules';
+import { noOverlapOfPlan, pipeCrossingsOfPlan } from '../core/layoutRules';
+import type { PlanStep } from '../core/cadTypes';
 
 const RULES_DIR = path.resolve(import.meta.dirname, '..', '..', 'rules');
 
@@ -76,8 +77,8 @@ test('rule_files / load_rules_dir: 目录口径与树指纹', () => {
 
   const loaded = load_rules_dir(RULES_DIR);
   assert.equal(loaded.files.length, 1);
-  assert.equal(loaded.yamlRules.length, 11);
-  assert.equal(loaded.rules.length, 11);
+  assert.equal(loaded.yamlRules.length, 12);
+  assert.equal(loaded.rules.length, 12);
   assert.match(loaded.treeDigest, /^[0-9a-f]{16}$/);
   assert.match(loaded.contentDigest, /^[0-9a-f]{64}$/);
 
@@ -105,7 +106,7 @@ test('兑现判据：文件头部声明数 = 实际条数', () => {
   const text = fs.readFileSync(path.join(RULES_DIR, 'wastewater-process.yaml'), 'utf8');
   const declared = declared_compiled(text);
   assert.ok(declared !== null, '头部缺 条文 N → 编译 M 兑现声明');
-  assert.equal(declared, 11);
+  assert.equal(declared, 12);
 });
 
 test('severity 映射：ERROR→block，WARNING→warn（明示降级）', () => {
@@ -345,6 +346,56 @@ test('口径互证：构筑物不重叠（ENV.LAYOUT.001）双评估器同裁决
   ] as Array<[[number, number], [number, number]]>) {
     const steps = plan(a, b);
     assert.equal(engineVerdict(steps), yamlVerdict(steps), `池心 ${a} / ${b} 双评估器裁决不一致`);
+  }
+});
+
+test('口径互证：管线不穿第三方池体（ENV.LAYOUT.002）双评估器同裁决', () => {
+  const loaded = load_rules_dir(RULES_DIR);
+  const { y, rule } = yamlChecks(loaded, 'RULE_PIPE_NO_CROSSING');
+
+  // ①(0,0) —管线 3000→27000→ ②(30000,0)；③ 是被检测的"第三方池"
+  const plan = (midX: number, midY: number): PlanStep[] => [
+    {
+      stepId: 's1', moduleId: 'DRAW_PROCESS_TANK' as const, rationale: '', enabled: true,
+      params: { width: 6000, height: 4000, label: '①调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK' },
+      status: 'pending' as const,
+    },
+    {
+      stepId: 's2', moduleId: 'DRAW_PROCESS_LINE' as const, rationale: '', enabled: true,
+      params: { x1: 3000, y1: 0, x2: 27000, y2: 0, layer: 'CAD_PIPE' },
+      status: 'pending' as const,
+    },
+    {
+      stepId: 's3', moduleId: 'DRAW_PROCESS_TANK' as const, rationale: '', enabled: true,
+      params: { width: 6000, height: 4000, label: '②排放口', labelHeight: 300, offsetX: 30000, offsetY: 0, layer: 'CAD_TANK' },
+      status: 'pending' as const,
+    },
+    {
+      stepId: 's4', moduleId: 'DRAW_PROCESS_TANK' as const, rationale: '', enabled: true,
+      params: { width: 6000, height: 4000, label: '③二沉池', labelHeight: 300, offsetX: midX, offsetY: midY, layer: 'CAD_TANK' },
+      status: 'pending' as const,
+    },
+  ];
+
+  const engineVerdict = (steps: PlanStep[]) => {
+    const res = validatePlanDeterministically(steps, [rule], createInitialDocumentState());
+    return Object.values(res.checksByStep)
+      .flat()
+      .some((c) => c.ruleId === 'RULE_PIPE_NO_CROSSING' && c.severity === 'block');
+  };
+  const yamlVerdict = (steps: PlanStep[]) =>
+    y.checks.some((c) => !evaluate_expr(c, { pipeClear: pipeCrossingsOfPlan(steps).length === 0 ? 1 : 0 }));
+
+  const cases: Array<[number, number, boolean, string]> = [
+    [15000, 0, true, '③ 夹在管线中间 → 穿池'],
+    [45000, 0, false, '③ 在管线之外 → 不穿'],
+    [15000, -2000, false, '管线沿 ③ 上缘走（贴边）→ 不算穿'],
+    [27000, 0, true, '管线终点落在 ③ 内部 → 穿池'],
+  ];
+  for (const [midX, midY, expected, note] of cases) {
+    const steps = plan(midX, midY);
+    assert.equal(engineVerdict(steps), yamlVerdict(steps), `${note}：双评估器裁决不一致`);
+    assert.equal(engineVerdict(steps), expected, `${note}：引擎裁决与预期不符`);
   }
 });
 

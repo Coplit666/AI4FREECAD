@@ -589,6 +589,15 @@ export const INITIAL_DETERMINISTIC_RULES: DeterministicRule[] = [
     severity: 'block',
     source: 'Command Center 默认门禁（人工登记；v1 只判构筑物两两不相交，不查管线穿池）',
   },
+  {
+    id: 'RULE_PIPE_NO_CROSSING',
+    name: '管线不穿第三方池体',
+    description: '管线段不得穿过第三方构筑物的包络（管线只能从端点所在的池缘进出）。',
+    category: '工艺约束',
+    enabled: true,
+    severity: 'block',
+    source: 'Command Center 默认门禁（人工登记；贴边/端点落在池缘/端点恰在圆周上不算穿池）',
+  },
 ];
 
 export const CAD_PRESETS: CadPreset[] = [

@@ -25,7 +25,7 @@
 #   构筑物包络阈值按总图常用幅面折算（10 万图形单位 = 100m）。
 # ============================================================================
 
-# 条文 11 → 编译 11
+# 条文 12 → 编译 12
 
 rules:
   - id: ENV.LAYER.001
@@ -232,3 +232,17 @@ rules:
       name: 构筑物不重叠
       enabled: true
       derived: noOverlap = 任意两池（rect-rect/rect-circle/circle-circle）均不相交 → 1，否则 0（贴边/相切不算）
+
+  - id: ENV.LAYOUT.002
+    target: Plan
+    description: 管线段不得穿过第三方构筑物的包络（管线只能从端点所在的池缘进出）。
+    severity: ERROR
+    category: 工艺约束
+    source: Command Center 默认门禁（人工登记；贴边/端点落在池缘/端点恰在圆周上不算穿池）
+    check:
+      pipeClear: ">=1"
+    ui:
+      engine: RULE_PIPE_NO_CROSSING
+      name: 管线不穿第三方池体
+      enabled: true
+      derived: pipeClear = 任意 enabled 管线步的线段均不与任何池包络内部相交 → 1，否则 0（零长线段与非有限端点不判穿，由 ENV.PIPE.001 拦）

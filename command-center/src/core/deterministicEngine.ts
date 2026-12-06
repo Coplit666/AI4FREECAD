@@ -1,6 +1,6 @@
 import { INITIAL_CAD_MODULES } from './cadCatalog';
 import { validateProcessSequence, validateWaterQualityText } from './domainRules';
-import { validateLayoutNoOverlap } from './layoutRules';
+import { validateLayoutNoOverlap, validatePipeNoCrossing } from './layoutRules';
 import { stripSeqNumber } from './planLinks';
 
 /** M-L 流向箭头尺寸（底边 = 高 = 300；▽ 标高符号是 200，两者口径不同，见 README） */
@@ -557,11 +557,12 @@ export function validatePlanDeterministically(
     totalWarnings += results.filter((r) => r.severity === 'warn').length;
   }
 
-  // 计划级附加门禁：工艺序列合法性（M-J）+ 标注目标可解性（K5）+ 构筑物不重叠（M-L）
+  // 计划级附加门禁：工艺序列合法性（M-J）+ 标注目标可解性（K5）+ 构筑物不重叠（M-L）+ 管线不穿池（M-M）
   const planLevelResults = [
     ...validateProcessSequence(steps, rules),
     ...validateAnnotationTargets(steps, rules),
     ...validateLayoutNoOverlap(steps, rules),
+    ...validatePipeNoCrossing(steps, rules),
   ];
   for (const result of planLevelResults) {
     checksByStep[result.stepId] = [...(checksByStep[result.stepId] ?? []), result];

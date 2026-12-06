@@ -172,7 +172,17 @@ test('K4 平移 vs 改尺寸：池心移动记"整体平移（尺寸未变）"�
   const steps = pfdSteps();
   const before = runSteps(steps);
   const objects = objectNamesOfPlan(steps);
-  const after = runSteps(steps.map((s, i) => (i === 0 ? { ...s, params: { ...s.params, offsetX: 2000 } } : s)));
+  // 编辑器口径：池心 0→2000，相邻连接线按新池缘重连（x1 3000→5000）。
+  // 不重连的计划会被 M-M 管线穿池门禁判红（管线起点落进加宽/移位后的池内）——真实编辑器从不产出这种计划。
+  const after = runSteps(
+    steps.map((s, i) =>
+      i === 0
+        ? { ...s, params: { ...s.params, offsetX: 2000 } }
+        : i === 1
+          ? { ...s, params: { ...s.params, x1: 5000 } }
+          : s
+    )
+  );
 
   const diff = diffDocuments(before, after, objects);
   const rows = diff.modified.filter((m) => m.object === '调节池');
@@ -185,7 +195,16 @@ test('K4 平移 vs 改尺寸：池心移动记"整体平移（尺寸未变）"�
 test('K4 改图单 v2 文本：修改（按对象）在前；旧记录无 objects 退回纯几何明细', () => {
   const steps = pfdSteps();
   const before = runSteps(steps);
-  const after = runSteps(steps.map((s, i) => (i === 0 ? { ...s, params: { ...s.params, width: 8000 } } : s)));
+  // 编辑器口径：改宽 6000→8000 + 相邻连接线按新池缘重连（x1 3000→4000）
+  const after = runSteps(
+    steps.map((s, i) =>
+      i === 0
+        ? { ...s, params: { ...s.params, width: 8000 } }
+        : i === 1
+          ? { ...s, params: { ...s.params, x1: 4000 } }
+          : s
+    )
+  );
   const meta = {
     recordId: 'audit_k4',
     timestamp: '2026-12-05T00:00:00.000Z',

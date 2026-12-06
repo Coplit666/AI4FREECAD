@@ -592,3 +592,134 @@ test('K5 标注 target 找不到 → 计划预检 block 且零产物；单步执
   assert.equal(clRes.nextDoc.entities.length, tankRes.nextDoc.entities.length);
   assert.ok(clRes.checks.some((c) => c.ruleId === 'RULE_ANNOTATION_TARGET'));
 });
+
+/* ---------- M-M：管线不穿第三方池体（ENV.LAYOUT.002） ---------- */
+
+const mmTank = (id: string, label: string, x: number, y = 0) =>
+  createPlanStepFromModule('DRAW_PROCESS_TANK', id, label, {
+    width: 6000, height: 4000, label, labelHeight: 300, offsetX: x, offsetY: y, layer: 'CAD_TANK',
+  });
+const mmRound = (id: string, label: string, x: number, y: number, d: number) =>
+  createPlanStepFromModule('DRAW_ROUND_TANK', id, label, {
+    diameter: d, label, labelHeight: 300, offsetX: x, offsetY: y, layer: 'CAD_TANK',
+  });
+const mmPipe = (id: string, x1: number, y1: number, x2: number, y2: number) =>
+  createPlanStepFromModule('DRAW_PROCESS_LINE', id, '连接管线', { x1, y1, x2, y2, layer: 'CAD_PIPE' });
+const mmCheck = (steps: PlanStep[]) =>
+  validatePlanDeterministically(steps, INITIAL_DETERMINISTIC_RULES, createInitialDocumentState());
+const mmCrossings = (res: ReturnType<typeof mmCheck>) =>
+  Object.values(res.checksByStep)
+    .flat()
+    .filter((c) => c.ruleId === 'RULE_PIPE_NO_CROSSING');
+
+test('M-M 管线穿池门禁：中间池被连线穿过 → block 且零产物（block 挂真实管线步）', () => {
+  // 调节池(0,0) → 中和反应池(30000,0)，而 ③混凝沉淀池(15000,0) 夹在两者之间
+  const steps = [
+    mmTank('s1', '①调节池', 0),
+    mmPipe('s2', 3000, 0, 27000, 0),
+    mmTank('s3', '②中和反应池', 30000),
+    mmPipe('s4', 27000, 0, 18000, 0),
+    mmTank('s5', '③混凝沉淀池', 15000),
+  ];
+  const res = mmCheck(steps);
+  const hits = mmCrossings(res);
+  assert.equal(hits.length, 1, '只有 ①→② 管线穿池（②→③ 端点落在池缘，不算）');
+  assert.equal(hits[0].severity, 'block');
+  assert.equal(hits[0].stepId, 's2', 'block 必须挂在真实存在的管线步上');
+  assert.ok(steps.some((s) => s.stepId === hits[0].stepId), '挂不存在的 stepId 会让计划级门禁静默放行');
+  assert.equal(res.stepStatuses['s2'], 'blocked');
+  assert.match(hits[0].message, /管线穿池/);
+  assert.match(hits[0].message, /③混凝沉淀池/);
+
+  const exec = executeFullPlan(createInitialDocumentState(), steps, INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, 's2');
+  assert.equal(exec.nextDoc.entities.length, 0, '判红即零产物');
+});
+
+test('M-M 管线穿池门禁：贴边与端点落在池缘不算穿池', () => {
+  // 管线沿 ③ 上缘走（y = 0 恰为 ③ 的上缘）：贴边不算
+  const alongEdge = mmCheck([
+    mmTank('s1', '①调节池', 0),
+    mmPipe('s2', 3000, 0, 27000, 0),
+    mmTank('s3', '②中和反应池', 30000),
+    mmTank('s4', '③混凝沉淀池', 15000, -2000),
+  ]);
+  assert.equal(mmCrossings(alongEdge).length, 0, '贴边不算穿池');
+
+  // 端点落在池缘（边到边连接线的常态）：不算
+  const edgeToEdge = mmCheck([mmTank('s1', '①调节池', 0), mmPipe('s2', 3000, 0, 6000, 0), mmTank('s3', '②中和反应池', 9000)]);
+  assert.equal(mmCrossings(edgeToEdge).length, 0, '端点落在池缘不算穿池');
+});
+
+test('M-M 管线穿池门禁：三个预设零新增 block（回归护栏）', () => {
+  for (const preset of CAD_PRESETS) {
+    const steps: PlanStep[] = preset.steps.map((s, idx) => ({
+      ...s,
+      stepId: `step_${idx + 1}`,
+      status: 'pending',
+    }));
+    const res = mmCheck(steps);
+    assert.equal(mmCrossings(res).length, 0, `预设 ${preset.id} 出现穿池误判`);
+    assert.equal(res.totalBlocks, 0, `预设 ${preset.id} 出现新增 block`);
+  }
+});
+
+test('M-M 管线穿池门禁：圆池内部穿池 block；端点恰在圆周上不算', () => {
+  // 圆池 (15000,0) Ø6000：管线 3000→27000 过圆心 → 穿池
+  const through = mmCheck([
+    mmTank('s1', '①调节池', 0),
+    mmPipe('s2', 3000, 0, 27000, 0),
+    mmTank('s3', '②中和反应池', 30000),
+    mmRound('s4', '③二沉池', 15000, 0, 6000),
+  ]);
+  assert.equal(mmCrossings(through).length, 1);
+  assert.equal(through.stepStatuses['s2'], 'blocked');
+
+  // 管线终点 (12000,0) 恰在圆周上（圆心 15000 − 半径 3000）→ 不算穿
+  const tangent = mmCheck([
+    mmTank('s1', '①调节池', 0),
+    mmPipe('s2', 3000, 0, 12000, 0),
+    mmTank('s3', '②中和反应池', 30000),
+    mmRound('s4', '③二沉池', 15000, 0, 6000),
+  ]);
+  assert.equal(mmCrossings(tangent).length, 0, '端点恰在圆周上不算穿池');
+});
+
+test('M-M 管线穿池门禁：零长线段与非有限端点不误判、不抛异常', () => {
+  const zero = mmCheck([mmTank('s1', '①调节池', 0), mmPipe('s2', 0, 0, 0, 0), mmTank('s3', '②中和反应池', 9000)]);
+  assert.equal(mmCrossings(zero).length, 0, '零长线段不判穿（由 RULE_LINE_GEOMETRY 拦）');
+
+  const nan = mmCheck([
+    mmTank('s1', '①调节池', 0),
+    createPlanStepFromModule('DRAW_PROCESS_LINE', 's2', '坏端点', {
+      x1: Number.NaN, y1: 0, x2: 27000, y2: 0, layer: 'CAD_PIPE',
+    }),
+    mmTank('s3', '②中和反应池', 30000),
+  ]);
+  assert.equal(mmCrossings(nan).length, 0, '非有限端点不判穿（由 RULE_LINE_GEOMETRY 拦）');
+});
+
+test('M-M 管线穿池门禁：K1-07 编辑结果（把二沉池移到 63000）被拦', () => {
+  // 复刻 skeletonEditCorpus K1-07 的编辑结果：⑥移到 x=63000 后 ⑤→⑥ 管线拉长到 60000，直穿 ⑦排放口
+  const base = CAD_PRESETS.find((p) => p.id === 'chemical-wastewater-pfd')!;
+  const steps: PlanStep[] = base.steps.map((s, idx) => ({
+    ...s,
+    stepId: `step_${idx + 1}`,
+    status: 'pending',
+  }));
+  const byId = new Map(steps.map((s) => [s.stepId, s]));
+  byId.get('step_11')!.params = { ...byId.get('step_11')!.params, offsetX: 63000, offsetY: 0 };
+  byId.get('step_10')!.params = { ...byId.get('step_10')!.params, x2: 60000 };
+  byId.get('step_12')!.params = { ...byId.get('step_12')!.params, x1: 60000, x2: 57000 };
+
+  const res = mmCheck(steps);
+  const hits = mmCrossings(res);
+  assert.equal(hits.length, 1, '只有 ⑤→⑥ 管线穿 ⑦排放口');
+  assert.equal(hits[0].stepId, 'step_10');
+  assert.match(hits[0].message, /⑦排放口/);
+  assert.equal(res.stepStatuses['step_10'], 'blocked');
+
+  const exec = executeFullPlan(createInitialDocumentState(), steps, INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, 'step_10');
+  assert.equal(exec.nextDoc.entities.length, 0);
+});
