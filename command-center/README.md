@@ -23,7 +23,7 @@
               规则拦截（零落图）                  图纸状态 + AutoLISP 指令流 + 审计快照
 ```
 
-- `src/core/cadCatalog.ts` — 8 个工艺 CAD 模块 + 11 条确定性规则 + 化工废水 PFD / 高程图 / 平面布置图三个预设
+- `src/core/cadCatalog.ts` — 11 个工艺 CAD 模块 + 13 条确定性规则 + 8 个标准图层 + 化工废水 PFD / 高程图 / 平面布置图三个预设
 - `src/core/deterministicEngine.ts` — 校验/执行/审计，纯函数，可用 `npm test` 单测
 - `llmProvider.ts` — 通用 **OpenAI 兼容** LLM 客户端（不绑定服务商，详见下表）
 - `server.ts` — Express：`/api/plan`（LLM 规划 + 白名单消毒）、`/api/health`（含 LLM 配置状态）
@@ -274,6 +274,29 @@ curl http://localhost:3000/api/health
   CLI 跨栈往返 18 实体 / 6 图层 / 签名差 0 / 未识别 0；浏览器布局预设 18 实体（1 圆池 + 4 箭头）、
   重叠被拦且 0 实体、圆池改直径进改图单"Ø12000→Ø8000（Δ-4000）"、缺坐标句式给出
   `layout-incomplete` 原因。提交链 2bbd78c（圆池）→ 5713194（箭头 + 平面布置）。
+- **M-M 管线穿池门禁 + 场地要素 v1（2026-12-06 收官）** ✅
+  **管线不穿第三方池体**（`ENV.LAYOUT.002` / `RULE_PIPE_NO_CROSSING`，block，作用域=所有计划）：
+  矩形池向内收缩 EPS 后做 Liang–Barsky 裁剪、圆池取圆心到线段最近距离；**贴边、端点落在池缘、
+  端点恰在圆周上都不算穿**（边到边连接线的端点必然落在池缘上）；零长线段与非有限端点不判穿
+  （由 `ENV.PIPE.001` 拦）。block 挂在**真实存在的管线步**上——挂不存在的 stepId 会让计划级门禁
+  静默放行。这条门禁不是假想缺口：编辑语料 K1-07「把二沉池移到 (63000,0)」会让 ⑤→⑥ 管线
+  从 39000 拉到 60000、直穿 ⑦排放口 的包络，此前无门禁拦截。
+  **场地要素 v1**：三个新受控模块——`DRAW_SITE_BOUNDARY`（`CAD_SITE` 虚线层，单个 plate）、
+  `DRAW_ROAD`（`CAD_ROAD` 实线层，轴对齐长条 plate；斜向由引擎合成 `RULE_ROAD_AXIS` block）、
+  `ADD_NORTH_ARROW`（复用 `CAD_DIM`，三实体复合：外圈圆 + 指北三角 + `N` 字符，与标高符号同款
+  复合口径）。标准图层 6 → 8 层（`CAD_SITE` / `CAD_ROAD`）。尺寸上限 `ENV.SITE.001` /
+  `RULE_SITE_BOUNDS`（一条条文覆盖两个模块，不带 `when`）。解析器三个独立槽位**按子句作用域**
+  取尺寸/坐标（否则组合句里"在 (x, y)"会被别的子句抢先命中）；缺尺寸或缺坐标即 `no-anchor`
+  fail-closed。**连带修掉一个真 bug**：`tankFrameOf` 的 plate 分支原先不校图层，场地要素 plate
+  会被 `findLatestTank` / `findTankByTarget` 误认成基准构筑物（中心线/尺寸标注会挂到用地边界上），
+  现收紧为"plate 且 layer === 'CAD_TANK'"（与 circle 分支同口径，即"图层即语义"）。
+  **载体**：dxf2ir `PLATE_LAYERS` 扩到 `CAD_SITE` / `CAD_ROAD`（否则这两层上的矩形会被判成
+  pocket，语义错）并 bump **0.4.0 → 0.5.0**；ir2dxf 零改动（无图层白名单、无 circle role 白名单）。
+  **v1 明确不做**：构筑物须落在用地边界内的门禁、道路中心线、场地要素的确定性编辑、自动排布。
+  **验收读数**：npm **210/210**；lint 零错误；pytest ir2dxf 46 + dxf2ir **25**；CLI 跨栈往返
+  （布局预设 18 实体 / 场地要素 5 实体 / 混合 8 实体）签名差 0 / 未识别 0；浏览器：场地要素渲染
+  （边界虚线无填充、道路浅填充、指北针不画机械十字线）、图层条 8 层、斜向道路被拦且原因可读、
+  改图单含"用地边界 / 道路 / 指北针"对象名。提交链 2a1b3b6（穿池门禁）→ 105a7a4（场地要素）。
 - **M-H 引擎词汇表扩展（2026-11-22 规划并当日收官）** ✅ 收官（H1~H3 全落地）
   词汇表从 7 个可执行模块扩到 10 个：圆周孔阵(PCD)/矩形口袋腔/沉头孔（详见 `../HANDOFF.md`）：
   - **H1 ARRAY_PCD_HOLES 圆周孔阵** ✅：孔位 2π/N 精确均分（起始角 +X），数量域 2-24、
