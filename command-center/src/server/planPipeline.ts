@@ -6,7 +6,7 @@
  * 小模型照着示例会把环保需求映射成不存在的模块。这里抽成纯函数并把口径搬回环保工艺域。
  *
  * 判据（planPipeline.test.ts）：提示词里出现的模块 id 全在当前目录内，
- * 出现的 CAD_* 图层名全在 STANDARD_LAYERS 六层内。
+ * 出现的 CAD_* 图层名全在 STANDARD_LAYERS 标准图层内。
  */
 import { CAD_PRESETS, INITIAL_CAD_MODULES, STANDARD_LAYERS } from '../core/cadCatalog';
 import { CadModuleDefinition, CadModuleId, PlanStep } from '../core/cadTypes';
@@ -208,7 +208,7 @@ export function buildSystemInstruction(
 2. 真正执行前将经过确定性规则引擎校验（构筑物包络、管线最短图示长度、标高数值域、水质指标词表、构筑物序列工艺合法性）。
 3. 工艺流程按"上游 → 下游"排列构筑物：每个构筑物一步 DRAW_PROCESS_TANK（矩形池）或 DRAW_ROUND_TANK（圆池，直径口径），相邻构筑物之间补一条 DRAW_PROCESS_LINE 连接管线（端点落在两池相邻池缘）。
 4. 标高数值单位是米（m），图形单位是毫米（1m = 1000）；EL±x.xxx 文本由 ADD_ELEVATION_MARK 产出，不要自行换算或另排文本步。
-5. 图层字段 layer 只能取这六个标准图层：${STANDARD_LAYERS.join(' / ')}。
+5. 图层字段 layer 只能取以下标准图层：${STANDARD_LAYERS.join(' / ')}。
 6. 复合产出说明：DRAW_PROCESS_TANK 一步产出"池体框 + 居中名称文本"两个实体；DRAW_ROUND_TANK 一步产出"圆池 + 居中名称文本"两个实体；ADD_ELEVATION_MARK 一步产出"▽ 标高符号 + 标高线 + EL 数值文本"三个实体；同一产出不要重复排步。
 7. 中心线用 ADD_CENTERLINES，外廓尺寸用 ADD_LINEAR_DIMENSION，二者都依附最近的构筑物。
 8. 不要输出 CREATE_LAYER 步骤、不要发明新图层名——标准图层在执行时自动创建。

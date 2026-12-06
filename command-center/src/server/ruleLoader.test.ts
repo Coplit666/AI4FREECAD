@@ -77,8 +77,8 @@ test('rule_files / load_rules_dir: 目录口径与树指纹', () => {
 
   const loaded = load_rules_dir(RULES_DIR);
   assert.equal(loaded.files.length, 1);
-  assert.equal(loaded.yamlRules.length, 12);
-  assert.equal(loaded.rules.length, 12);
+  assert.equal(loaded.yamlRules.length, 13);
+  assert.equal(loaded.rules.length, 13);
   assert.match(loaded.treeDigest, /^[0-9a-f]{16}$/);
   assert.match(loaded.contentDigest, /^[0-9a-f]{64}$/);
 
@@ -106,7 +106,7 @@ test('兑现判据：文件头部声明数 = 实际条数', () => {
   const text = fs.readFileSync(path.join(RULES_DIR, 'wastewater-process.yaml'), 'utf8');
   const declared = declared_compiled(text);
   assert.ok(declared !== null, '头部缺 条文 N → 编译 M 兑现声明');
-  assert.equal(declared, 12);
+  assert.equal(declared, 13);
 });
 
 test('severity 映射：ERROR→block，WARNING→warn（明示降级）', () => {
@@ -396,6 +396,27 @@ test('口径互证：管线不穿第三方池体（ENV.LAYOUT.002）双评估器
     const steps = plan(midX, midY);
     assert.equal(engineVerdict(steps), yamlVerdict(steps), `${note}：双评估器裁决不一致`);
     assert.equal(engineVerdict(steps), expected, `${note}：引擎裁决与预期不符`);
+  }
+});
+
+test('口径互证：场地要素尺寸上限（ENV.SITE.001）双评估器同裁决', () => {
+  const loaded = load_rules_dir(RULES_DIR);
+  const { y, rule } = yamlChecks(loaded, 'RULE_SITE_BOUNDS');
+
+  const siteStep = (w: number, h: number) => ({
+    stepId: 's', moduleId: 'DRAW_SITE_BOUNDARY' as const, rationale: '', enabled: true,
+    params: { width: w, height: h, offsetX: 0, offsetY: 0, layer: 'CAD_SITE' }, status: 'pending' as const,
+  });
+
+  const engineVerdict = (w: number, h: number) => {
+    const res = validateStepAgainstContext(siteStep(w, h), null, [rule]);
+    return res.results.some((c) => c.ruleId === 'RULE_SITE_BOUNDS' && c.severity === 'block');
+  };
+  const yamlVerdict = (w: number, h: number) =>
+    y.checks.some((c) => !evaluate_expr(c, { siteBoundsOk: w > 0 && h > 0 && w <= 100000 && h <= 100000 ? 1 : 0 }));
+
+  for (const [w, h] of [[60000, 40000], [100000, 100000], [100001, 40000], [0, 40000]]) {
+    assert.equal(engineVerdict(w, h), yamlVerdict(w, h), `用地边界 ${w}×${h} 双评估器裁决不一致`);
   }
 });
 

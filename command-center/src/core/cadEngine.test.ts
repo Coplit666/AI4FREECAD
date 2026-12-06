@@ -723,3 +723,132 @@ test('M-M 管线穿池门禁：K1-07 编辑结果（把二沉池移到 63000）�
   assert.equal(exec.blockedStepId, 'step_10');
   assert.equal(exec.nextDoc.entities.length, 0);
 });
+
+/* ---------- M-M：场地要素 v1（用地边界 / 道路 / 方位标） ---------- */
+
+test('M-M 场地要素：用地边界产出单个 plate，落虚线图层 CAD_SITE', () => {
+  const site = createPlanStepFromModule('DRAW_SITE_BOUNDARY', 's1', '用地边界', {
+    width: 60000, height: 40000, offsetX: 20000, offsetY: 10000, layer: 'CAD_SITE',
+  });
+  const res = mmCheck([site]);
+  assert.equal(res.totalBlocks, 0);
+
+  const exec = executeFullPlan(createInitialDocumentState(), [site], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  const plates = exec.nextDoc.entities.filter((e) => e.kind === 'plate');
+  assert.equal(plates.length, 1);
+  assert.equal(plates[0].layer, 'CAD_SITE');
+  assert.equal(plates[0].kind === 'plate' && plates[0].cornerRadius, 0);
+  // 几何 = 中心 ± 半宽高
+  assert.equal(plates[0].kind === 'plate' && plates[0].x, 20000 - 30000);
+  assert.equal(plates[0].kind === 'plate' && plates[0].y, 10000 - 20000);
+  const siteLayer = exec.nextDoc.layers.find((l) => l.name === 'CAD_SITE');
+  assert.equal(siteLayer?.lineType, 'DASHED');
+});
+
+test('M-M 场地要素：道路水平/竖向各产出一个轴对齐 plate，落实线图层 CAD_ROAD', () => {
+  const h = createPlanStepFromModule('DRAW_ROAD', 's1', '水平路', {
+    x1: 0, y1: -8000, x2: 60000, y2: -8000, width: 6000, layer: 'CAD_ROAD',
+  });
+  const v = createPlanStepFromModule('DRAW_ROAD', 's2', '竖向路', {
+    x1: 10000, y1: 0, x2: 10000, y2: 30000, width: 4000, layer: 'CAD_ROAD',
+  });
+  const res = mmCheck([h, v]);
+  assert.equal(res.totalBlocks, 0);
+
+  const exec = executeFullPlan(createInitialDocumentState(), [h, v], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  const roads = exec.nextDoc.entities.filter((e) => e.kind === 'plate');
+  assert.equal(roads.length, 2);
+  const hr = roads[0];
+  const vr = roads[1];
+  assert.equal(hr.kind === 'plate' && hr.width, 60000);
+  assert.equal(hr.kind === 'plate' && hr.height, 6000);
+  assert.equal(hr.kind === 'plate' && hr.y, -8000 - 3000);
+  assert.equal(vr.kind === 'plate' && vr.width, 4000);
+  assert.equal(vr.kind === 'plate' && vr.height, 30000);
+  assert.equal(vr.kind === 'plate' && vr.x, 10000 - 2000);
+  const roadLayer = exec.nextDoc.layers.find((l) => l.name === 'CAD_ROAD');
+  assert.equal(roadLayer?.lineType, 'CONTINUOUS');
+});
+
+test('M-M 场地要素：斜向道路 block（RULE_ROAD_AXIS）且零产物', () => {
+  const bad = createPlanStepFromModule('DRAW_ROAD', 's1', '斜路', {
+    x1: 0, y1: 0, x2: 3000, y2: 2000, width: 6000, layer: 'CAD_ROAD',
+  });
+  const res = mmCheck([bad]);
+  assert.equal(res.totalBlocks, 1);
+  assert.equal(res.stepStatuses['s1'], 'blocked');
+  assert.ok(res.checksByStep['s1'].some((c) => c.ruleId === 'RULE_ROAD_AXIS' && c.severity === 'block'));
+
+  const exec = executeFullPlan(createInitialDocumentState(), [bad], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, 's1');
+  assert.equal(exec.nextDoc.entities.length, 0);
+});
+
+test('M-M 场地要素：尺寸超上限 / 非正 / 图层前缀违规各自 block', () => {
+  const over = createPlanStepFromModule('DRAW_SITE_BOUNDARY', 's1', '超限', {
+    width: 100001, height: 40000, offsetX: 0, offsetY: 0, layer: 'CAD_SITE',
+  });
+  assert.equal(mmCheck([over]).totalBlocks, 1);
+
+  const nonPositive = createPlanStepFromModule('DRAW_SITE_BOUNDARY', 's2', '非正', {
+    width: 0, height: 40000, offsetX: 0, offsetY: 0, layer: 'CAD_SITE',
+  });
+  assert.equal(mmCheck([nonPositive]).totalBlocks, 1);
+
+  const badLayer = createPlanStepFromModule('DRAW_SITE_BOUNDARY', 's3', '坏图层', {
+    width: 60000, height: 40000, offsetX: 0, offsetY: 0, layer: 'TEMP_BAD',
+  });
+  const res = mmCheck([badLayer]);
+  assert.equal(res.totalBlocks, 1);
+  assert.ok(res.checksByStep['s3'].some((c) => c.ruleId === 'RULE_LAYER_CONVENTION'));
+});
+
+test('M-M 场地要素：方位标产出 circle + arrow(up) + text("N") 三实体，同落 CAD_DIM', () => {
+  const north = createPlanStepFromModule('ADD_NORTH_ARROW', 's1', '指北针', {
+    x: 55000, y: 35000, size: 1500, layer: 'CAD_DIM',
+  });
+  const res = mmCheck([north]);
+  assert.equal(res.totalBlocks, 0);
+
+  const exec = executeFullPlan(createInitialDocumentState(), [north], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  const es = exec.nextDoc.entities;
+  assert.equal(es.length, 3);
+  const circle = es.find((e) => e.kind === 'circle');
+  const arrow = es.find((e) => e.kind === 'arrow');
+  const text = es.find((e) => e.kind === 'text');
+  assert.ok(circle && circle.kind === 'circle' && circle.diameter === 1500 && circle.role === 'imported');
+  assert.ok(arrow && arrow.kind === 'arrow' && arrow.direction === 'up' && arrow.size === 750);
+  assert.ok(text && text.kind === 'text' && text.content === 'N' && text.height === 375);
+  assert.ok(es.every((e) => e.layer === 'CAD_DIM'), '方位标三实体同层');
+
+  const zero = createPlanStepFromModule('ADD_NORTH_ARROW', 's2', '坏尺寸', {
+    x: 0, y: 0, size: 0, layer: 'CAD_DIM',
+  });
+  assert.equal(mmCheck([zero]).totalBlocks, 1);
+});
+
+test('M-M tankFrameOf 收紧：场地要素 plate 不得被当成基准构筑物（中心线仍依附池）', () => {
+  const site = createPlanStepFromModule('DRAW_SITE_BOUNDARY', 's1', '用地边界', {
+    width: 60000, height: 40000, offsetX: 20000, offsetY: 10000, layer: 'CAD_SITE',
+  });
+  const tank = createPlanStepFromModule('DRAW_PROCESS_TANK', 's2', '①调节池', {
+    width: 6000, height: 4000, label: '①调节池', labelHeight: 300, offsetX: 0, offsetY: 0, layer: 'CAD_TANK',
+  });
+  const cl = createPlanStepFromModule('ADD_CENTERLINES', 's3', '中心线', {
+    overhang: 500, layer: 'CAD_CENTER',
+  });
+
+  const res = mmCheck([site, tank, cl]);
+  assert.equal(res.totalBlocks, 0);
+
+  const exec = executeFullPlan(createInitialDocumentState(), [site, tank, cl], INITIAL_DETERMINISTIC_RULES);
+  assert.equal(exec.blockedStepId, null);
+  const hLine = exec.nextDoc.entities.find((e) => e.kind === 'centerline');
+  assert.ok(hLine && hLine.kind === 'centerline');
+  // 中心线必须以 ①调节池 (0,0) 为中心：x ∈ [-3500, 3500]；若误认用地边界则是 [-10500, 50500]
+  assert.equal(hLine.x1, -3500);
+  assert.equal(hLine.x2, 3500);
+});

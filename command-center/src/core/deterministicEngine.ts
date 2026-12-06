@@ -28,6 +28,9 @@ export function createInitialDocumentState(): CadDocumentState {
       { name: 'CAD_CENTER', color: '#FB7185', lineType: 'CENTER', visible: true },
       { name: 'CAD_DIM', color: '#FBBF24', lineType: 'CONTINUOUS', visible: true },
       { name: 'CAD_ELEV', color: '#FBBF24', lineType: 'CONTINUOUS', visible: true },
+      // M-M 场地要素：用地边界走虚线、道路走实线（同一图层只能一种线型，故分两层）
+      { name: 'CAD_SITE', color: '#A78BFA', lineType: 'DASHED', visible: true },
+      { name: 'CAD_ROAD', color: '#F59E0B', lineType: 'CONTINUOUS', visible: true },
     ],
     entities: [],
     commandLog: [],
@@ -80,7 +83,9 @@ export function applyGridSnap(value: number, gridStep: number): number {
   return Math.round(value / gridStep) * gridStep;
 }
 
-/** 构筑物包络框：矩形池 = plate；圆池（M-L）= CAD_TANK 上的 circle 归一为外接方框。 */
+/** 构筑物包络框：矩形池 = CAD_TANK 上的 plate；圆池（M-L）= CAD_TANK 上的 circle 归一为外接方框。
+ *  M-M：**plate 分支收紧为"图层即语义"**——场地要素（CAD_SITE 用地边界 / CAD_ROAD 道路）也是 plate，
+ *  若不校图层就会被 findLatestTank / findTankByTarget 误认成基准构筑物，中心线与尺寸标注会挂到边界上。 */
 interface TankFrame {
   x: number;
   y: number;
@@ -92,7 +97,7 @@ interface TankFrame {
 }
 
 function tankFrameOf(e: CadEntity): TankFrame | null {
-  if (e.kind === 'plate') {
+  if (e.kind === 'plate' && e.layer === 'CAD_TANK') {
     return { x: e.x, y: e.y, width: e.width, height: e.height, cornerRadius: e.cornerRadius, round: false };
   }
   if (e.kind === 'circle' && e.layer === 'CAD_TANK') {
@@ -417,6 +422,131 @@ export function validateStepAgainstContext(
           });
         }
       }
+    }
+  }
+
+  if (step.moduleId === 'DRAW_SITE_BOUNDARY') {
+    const w = Number(step.params.width);
+    const h = Number(step.params.height);
+    const layerCheck = checkLayerName(step.params.layer, step.stepId, rules);
+    if (layerCheck) results.push(layerCheck);
+
+    const siteRule = getRule(rules, 'RULE_SITE_BOUNDS');
+    const maxSite = siteRule?.enabled ? (siteRule.thresholdValue ?? 100000) : 500000;
+
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: siteRule?.id || 'RULE_SITE_BOUNDS',
+        ruleName: siteRule?.name || '场地要素尺寸上限',
+        severity: 'block',
+        field: !Number.isFinite(w) || w <= 0 ? 'width' : 'height',
+        message: '用地边界宽与高必须为大于 0 的有效数值。',
+      });
+    } else if (siteRule?.enabled && (w > maxSite || h > maxSite)) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: siteRule.id,
+        ruleName: siteRule.name,
+        severity: siteRule.severity,
+        field: w > maxSite ? 'width' : 'height',
+        suggestedValue: maxSite,
+        message: `用地边界尺寸 ${w}×${h} 图形单位超出总图幅面包络上限 (${maxSite})。`,
+      });
+    }
+
+    if (Number.isFinite(w) && w > 0) {
+      const gw = checkGridAlignment(step.stepId, 'width', w, rules);
+      if (gw) results.push(gw);
+    }
+    if (Number.isFinite(h) && h > 0) {
+      const gh = checkGridAlignment(step.stepId, 'height', h, rules);
+      if (gh) results.push(gh);
+    }
+    // 场地要素不是构筑物：不改 nextVirtualPlate（中心线/尺寸标注仍依附最新池）
+  }
+
+  if (step.moduleId === 'DRAW_ROAD') {
+    const x1 = Number(step.params.x1);
+    const y1 = Number(step.params.y1);
+    const x2 = Number(step.params.x2);
+    const y2 = Number(step.params.y2);
+    const width = Number(step.params.width);
+    const layerCheck = checkLayerName(step.params.layer, step.stepId, rules);
+    if (layerCheck) results.push(layerCheck);
+
+    const siteRule = getRule(rules, 'RULE_SITE_BOUNDS');
+    const maxSite = siteRule?.enabled ? (siteRule.thresholdValue ?? 100000) : 500000;
+
+    if ([x1, y1, x2, y2, width].some((v) => !Number.isFinite(v))) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: siteRule?.id || 'RULE_SITE_BOUNDS',
+        ruleName: siteRule?.name || '场地要素尺寸上限',
+        severity: 'block',
+        field: 'x1',
+        message: '道路端点坐标与路宽必须为有效数值。',
+      });
+    } else {
+      const length = Math.hypot(x2 - x1, y2 - y1);
+      if (width <= 0 || length <= 0) {
+        results.push({
+          stepId: step.stepId,
+          ruleId: siteRule?.id || 'RULE_SITE_BOUNDS',
+          ruleName: siteRule?.name || '场地要素尺寸上限',
+          severity: 'block',
+          field: width <= 0 ? 'width' : 'x2',
+          message: '路宽与道路长度必须为大于 0 的有效数值。',
+        });
+      } else {
+        if (siteRule?.enabled && (width > maxSite || length > maxSite)) {
+          results.push({
+            stepId: step.stepId,
+            ruleId: siteRule.id,
+            ruleName: siteRule.name,
+            severity: siteRule.severity,
+            field: width > maxSite ? 'width' : 'x2',
+            suggestedValue: maxSite,
+            message: `道路尺寸（长 ${length.toFixed(0)} / 宽 ${width}）超出总图幅面包络上限 (${maxSite})。`,
+          });
+        }
+        // M-M 引擎合成规则（不登记 YAML，先例 RULE_FLOW_ARROW_AXIS）：道路只画轴对齐长条
+        if (Math.abs(x2 - x1) > AXIS_EPS && Math.abs(y2 - y1) > AXIS_EPS) {
+          results.push({
+            stepId: step.stepId,
+            ruleId: 'RULE_ROAD_AXIS',
+            ruleName: '道路轴向约束',
+            severity: 'block',
+            field: 'x2',
+            message: '道路必须轴对齐（水平或垂直），斜向道路不在受控表达内。',
+          });
+        }
+        const gw = checkGridAlignment(step.stepId, 'width', width, rules);
+        if (gw) results.push(gw);
+      }
+    }
+  }
+
+  if (step.moduleId === 'ADD_NORTH_ARROW') {
+    const x = Number(step.params.x);
+    const y = Number(step.params.y);
+    const size = Number(step.params.size);
+    const layerCheck = checkLayerName(step.params.layer, step.stepId, rules);
+    if (layerCheck) results.push(layerCheck);
+
+    // M-M 引擎合成规则（不登记 YAML，先例 RULE_ANNOTATION_TARGET）
+    if (![x, y, size].every((v) => Number.isFinite(v)) || size <= 0) {
+      results.push({
+        stepId: step.stepId,
+        ruleId: 'RULE_NORTH_ARROW_SIZE',
+        ruleName: '方位标尺寸校验',
+        severity: 'block',
+        field: 'size',
+        message: '方位标圆心坐标与外圈直径必须为有效数值，且直径 > 0。',
+      });
+    } else {
+      const gs = checkGridAlignment(step.stepId, 'size', size, rules);
+      if (gs) results.push(gs);
     }
   }
 
@@ -775,6 +905,108 @@ export function executePlanStep(
         summary += ` + 流向箭头（${direction}）`;
       }
     }
+  }
+
+  if (step.moduleId === 'DRAW_SITE_BOUNDARY') {
+    const width = snap(Number(step.params.width));
+    const height = snap(Number(step.params.height));
+    const ox = snap(Number(step.params.offsetX));
+    const oy = snap(Number(step.params.offsetY));
+    const layer = String(step.params.layer || 'CAD_SITE');
+    nextDoc.layers = ensureLayer(nextDoc.layers, layer, 'DASHED', '#A78BFA');
+
+    const x1 = ox - width / 2;
+    const y1 = oy - height / 2;
+    nextDoc.entities.push({
+      id: `site_${step.stepId}`,
+      kind: 'plate',
+      layer,
+      x: x1,
+      y: y1,
+      width,
+      height,
+      cornerRadius: 0,
+      sourceStepId: step.stepId,
+    });
+    lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_RECTANG" "${x1},${y1}" "${ox + width / 2},${oy + height / 2}")`;
+    summary = `生成用地边界 ${width}×${height} 图形单位 @ 中心 (${ox}, ${oy})`;
+  }
+
+  if (step.moduleId === 'DRAW_ROAD') {
+    const x1 = snap(Number(step.params.x1));
+    const y1 = snap(Number(step.params.y1));
+    const x2 = snap(Number(step.params.x2));
+    const y2 = snap(Number(step.params.y2));
+    const width = snap(Number(step.params.width));
+    const layer = String(step.params.layer || 'CAD_ROAD');
+    nextDoc.layers = ensureLayer(nextDoc.layers, layer, 'CONTINUOUS', '#F59E0B');
+
+    // 轴对齐长条：水平路 = x 跨度 × (中心线 ± 路宽之半)；竖向路反之
+    const horizontal = Math.abs(y2 - y1) <= AXIS_EPS;
+    const bx = horizontal ? Math.min(x1, x2) : Math.min(x1, x2) - width / 2;
+    const by = horizontal ? Math.min(y1, y2) - width / 2 : Math.min(y1, y2);
+    const bw = horizontal ? Math.abs(x2 - x1) : width;
+    const bh = horizontal ? width : Math.abs(y2 - y1);
+    nextDoc.entities.push({
+      id: `road_${step.stepId}`,
+      kind: 'plate',
+      layer,
+      x: bx,
+      y: by,
+      width: bw,
+      height: bh,
+      cornerRadius: 0,
+      sourceStepId: step.stepId,
+    });
+    lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_RECTANG" "${bx},${by}" "${bx + bw},${by + bh}")`;
+    summary = `生成道路 ${bw}×${bh} 图形单位（路宽 ${width}）`;
+  }
+
+  if (step.moduleId === 'ADD_NORTH_ARROW') {
+    const x = snap(Number(step.params.x));
+    const y = snap(Number(step.params.y));
+    const size = snap(Number(step.params.size));
+    const layer = String(step.params.layer || 'CAD_DIM');
+    nextDoc.layers = ensureLayer(nextDoc.layers, layer, 'CONTINUOUS', '#FBBF24');
+
+    // 三实体复合（与 ADD_ELEVATION_MARK 同款口径）：外圈圆 + 指北三角 + N 字符
+    const triSize = size / 2;
+    const half = triSize / 2;
+    const tipX = x;
+    const tipY = y + half;
+    const textHeight = size / 4;
+    nextDoc.entities.push({
+      id: `northcircle_${step.stepId}`,
+      kind: 'circle',
+      layer,
+      cx: x,
+      cy: y,
+      diameter: size,
+      role: 'imported',
+      sourceStepId: step.stepId,
+    });
+    nextDoc.entities.push({
+      id: `northtri_${step.stepId}`,
+      kind: 'arrow',
+      layer,
+      x: tipX,
+      y: tipY,
+      size: triSize,
+      direction: 'up',
+      sourceStepId: step.stepId,
+    });
+    nextDoc.entities.push({
+      id: `northtext_${step.stepId}`,
+      kind: 'text',
+      layer,
+      x: x - textHeight / 2,
+      y: y + size / 2 + textHeight / 2,
+      height: textHeight,
+      content: 'N',
+      sourceStepId: step.stepId,
+    });
+    lispCommand = `(command "_-LAYER" "_S" "${layer}" "" "_CIRCLE" "${x},${y}" "${size / 2}") (command "_PLINE" "${tipX},${tipY}" "${tipX - half},${tipY - triSize}" "${tipX + half},${tipY - triSize}" "_C" "") (command "_TEXT" "${x - textHeight / 2},${y + size / 2 + textHeight / 2}" ${textHeight} "N")`;
+    summary = `生成方位标（指北针）Ø${size} @ (${x}, ${y})`;
   }
 
   if (step.moduleId === 'ADD_TEXT_NOTE') {

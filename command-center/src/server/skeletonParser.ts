@@ -181,6 +181,85 @@ function extractElevationMark(text: string): { value: number; x: number } | null
   return { value: Number(m[1]), x: xm ? Number(xm[1]) : 2000 };
 }
 
+/* ---------- M-M 场地要素（独立槽位，不进序列） ---------- */
+
+/** "在 (x, y)" 位置（场地要素三句式共用；缺位置即 fail-closed） */
+const AT_COORD_RE = new RegExp(
+  `在\\s*\\(?\\s*([+\\-]?)\\s*(${NUM})\\s*[,，]\\s*([+\\-]?)\\s*(${NUM})\\s*\\)?`
+);
+const ROAD_RE = new RegExp(
+  `道路\\s*从?\\s*\\(?\\s*([+\\-]?)\\s*(${NUM})\\s*[,，]\\s*([+\\-]?)\\s*(${NUM})\\s*\\)?\\s*到\\s*\\(?\\s*([+\\-]?)\\s*(${NUM})\\s*[,，]\\s*([+\\-]?)\\s*(${NUM})\\s*\\)?`,
+  'g'
+);
+const ROAD_WIDTH_RE = new RegExp(`(?:路宽|宽)\\s*(?:为|是|=|:)?\\s*(${NUM})\\s*(m|米)?`);
+const NORTH_SIZE_RE = new RegExp(`(?:直径|Φ|Ø)\\s*(?:为|是|=|:)?\\s*(${NUM})\\s*(m|米)?`);
+
+/** 与 extractSizePair / extractRoundTank 同口径：显式 m/米 或 <200 → ×1000 */
+function scaleLen(raw: string, unit: string | undefined): number {
+  const v = Number(raw);
+  if (!Number.isFinite(v)) return NaN;
+  return unit || v < 200 ? v * 1000 : v;
+}
+
+function signedAt(m: RegExpExecArray, signIdx: number, numIdx: number): number {
+  return (m[signIdx] === '-' ? -1 : 1) * Number(m[numIdx]);
+}
+
+/** 关键词所在的子句（"，。；！？" 切分）——场地要素三句式各自只在子句内取尺寸/坐标，
+ *  否则组合句里"在 (x, y)"会被别的子句抢先命中。 */
+function clausesWith(text: string, keyword: RegExp): string[] {
+  return text
+    .split(/[，。；！？\n]/)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0 && keyword.test(c));
+}
+
+/** 用地边界：尺寸对 + "在 (x, y)" 缺一即 null（fail-closed） */
+function extractSiteBoundary(text: string): { width: number; height: number; x: number; y: number } | null {
+  for (const seg of clausesWith(text, /用地边界/)) {
+    const size = extractSizePair(seg);
+    const at = AT_COORD_RE.exec(seg);
+    if (!size || !at) continue;
+    return { width: size.w, height: size.h, x: signedAt(at, 1, 2), y: signedAt(at, 3, 4) };
+  }
+  return null;
+}
+
+/** 道路：端点对 + 路宽（路宽缺省 6000；端点缺一即跳过该子句） */
+function extractRoads(text: string): Array<{ x1: number; y1: number; x2: number; y2: number; width: number }> {
+  const out: Array<{ x1: number; y1: number; x2: number; y2: number; width: number }> = [];
+  for (const seg of clausesWith(text, /道路/)) {
+    const wm = ROAD_WIDTH_RE.exec(seg);
+    const width = wm ? scaleLen(wm[1], wm[2]) : 6000;
+    if (!Number.isFinite(width) || width <= 0) continue;
+    ROAD_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = ROAD_RE.exec(seg)) !== null) {
+      out.push({
+        x1: signedAt(m, 1, 2),
+        y1: signedAt(m, 3, 4),
+        x2: signedAt(m, 5, 6),
+        y2: signedAt(m, 7, 8),
+        width,
+      });
+    }
+  }
+  return out;
+}
+
+/** 方位标（指北针）："在 (x, y)" 必需，直径缺省 1500 */
+function extractNorthArrow(text: string): { x: number; y: number; size: number } | null {
+  for (const seg of clausesWith(text, /指北针|方位标/)) {
+    const at = AT_COORD_RE.exec(seg);
+    if (!at) continue;
+    const sm = NORTH_SIZE_RE.exec(seg);
+    const size = sm ? scaleLen(sm[1], sm[2]) : 1500;
+    if (!Number.isFinite(size) || size <= 0) continue;
+    return { x: signedAt(at, 1, 2), y: signedAt(at, 3, 4), size };
+  }
+  return null;
+}
+
 export function parseSkeletonPlan(prompt: string): SkeletonPlan | null {
   return parseSkeletonWithDiagnosis(prompt).plan;
 }
@@ -342,7 +421,21 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
   const elevMark = extractElevationMark(text);
 
   const hasSequenceIntent = /→|->/.test(text);
-  if (!sequence && !singleName && !roundSingle && rawNotes.length === 0 && explicitPipes.length === 0 && !elevMark) {
+  // M-M 场地要素（独立槽位：用地边界 / 道路 / 方位标）
+  const siteBoundary = extractSiteBoundary(text);
+  const roads = extractRoads(text);
+  const northArrow = extractNorthArrow(text);
+  const hasSite = Boolean(siteBoundary) || roads.length > 0 || Boolean(northArrow);
+
+  if (
+    !sequence &&
+    !singleName &&
+    !roundSingle &&
+    rawNotes.length === 0 &&
+    explicitPipes.length === 0 &&
+    !elevMark &&
+    !hasSite
+  ) {
     return {
       plan: null,
       miss: {
@@ -354,9 +447,56 @@ export function parseSkeletonWithDiagnosis(prompt: string): SkeletonParseResult 
     };
   }
 
-  // ---- 装配（模块顺序：构筑物→管线→注释→中心线→标注）----
+  // ---- 装配（模块顺序：场地要素→构筑物→管线→注释→中心线→标注）----
   const steps: SkeletonStep[] = [];
   const parts: string[] = [];
+
+  // M-M 场地要素先落（总平面图绘制习惯：场地包住构筑物）；它们不改基准构筑物锚定
+  if (siteBoundary) {
+    steps.push({
+      moduleId: 'DRAW_SITE_BOUNDARY',
+      rationale: `用地边界 ${siteBoundary.width}×${siteBoundary.height}（场地要素直出）`,
+      enabled: true,
+      params: {
+        width: siteBoundary.width,
+        height: siteBoundary.height,
+        offsetX: siteBoundary.x,
+        offsetY: siteBoundary.y,
+        layer: 'CAD_SITE',
+      },
+    });
+    parts.push(`用地边界 ${siteBoundary.width}×${siteBoundary.height}`);
+  }
+  for (const r of roads) {
+    steps.push({
+      moduleId: 'DRAW_ROAD',
+      rationale: `道路 (${r.x1}, ${r.y1}) → (${r.x2}, ${r.y2})，路宽 ${r.width}（场地要素直出）`,
+      enabled: true,
+      params: {
+        x1: r.x1,
+        y1: r.y1,
+        x2: r.x2,
+        y2: r.y2,
+        width: r.width,
+        layer: 'CAD_ROAD',
+      },
+    });
+    parts.push(`道路 (${r.x1},${r.y1})→(${r.x2},${r.y2}) 宽${r.width}`);
+  }
+  if (northArrow) {
+    steps.push({
+      moduleId: 'ADD_NORTH_ARROW',
+      rationale: `方位标（指北针）Ø${northArrow.size}（场地要素直出）`,
+      enabled: true,
+      params: {
+        x: northArrow.x,
+        y: northArrow.y,
+        size: northArrow.size,
+        layer: 'CAD_DIM',
+      },
+    });
+    parts.push(`指北针 Ø${northArrow.size}`);
+  }
 
   const tankW = size?.w ?? 6000;
   const tankH = size?.h ?? 4000;

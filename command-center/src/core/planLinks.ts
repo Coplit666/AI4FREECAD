@@ -267,6 +267,19 @@ export function objectNamesOfPlan(steps: PlanStep[]): Record<string, string> {
       names[step.stepId] = `注释:${String(step.params.content ?? '').trim()}`;
       return;
     }
+    // M-M 场地要素：对象名固定（不依赖参数，重名由调用方判唯一性）
+    if (step.moduleId === 'DRAW_SITE_BOUNDARY') {
+      names[step.stepId] = '用地边界';
+      return;
+    }
+    if (step.moduleId === 'DRAW_ROAD') {
+      names[step.stepId] = '道路';
+      return;
+    }
+    if (step.moduleId === 'ADD_NORTH_ARROW') {
+      names[step.stepId] = '指北针';
+      return;
+    }
     if (step.moduleId === 'DRAW_PROCESS_LINE') {
       names[step.stepId] = '管线段';
       return;

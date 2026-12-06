@@ -81,6 +81,20 @@ const tnote = (content: string, x = 0, y = 0, height = 300, layer = 'CAD_TEXT'):
   params: { content, x, y, height, layer },
 });
 
+/** 场地要素（M-M）：用地边界 / 道路 / 方位标 */
+const site = (width: number, height: number, offsetX = 0, offsetY = 0, layer = 'CAD_SITE'): SkeletonStepSpec => ({
+  moduleId: 'DRAW_SITE_BOUNDARY',
+  params: { width, height, offsetX, offsetY, layer },
+});
+const road = (x1: number, y1: number, x2: number, y2: number, width: number, layer = 'CAD_ROAD'): SkeletonStepSpec => ({
+  moduleId: 'DRAW_ROAD',
+  params: { x1, y1, x2, y2, width, layer },
+});
+const north = (x: number, y: number, size: number, layer = 'CAD_DIM'): SkeletonStepSpec => ({
+  moduleId: 'ADD_NORTH_ARROW',
+  params: { x, y, size, layer },
+});
+
 const centerlines = (): SkeletonStepSpec => ({
   moduleId: 'ADD_CENTERLINES',
   params: { overhang: 500, layer: 'CAD_CENTER' },
@@ -390,6 +404,64 @@ export const SKELETON_CORPUS: SkeletonCorpusCase[] = [
     note: '只有句式头、段数 < 2 → fail-closed',
   },
 
+  // ===== S 桶：场地要素（M-M，用地边界 / 道路 / 方位标，独立槽位）=====
+  {
+    id: 'S-01',
+    category: 'variant',
+    prompt: '用地边界 60m x 40m 在 (20000,10000)。',
+    expect: [site(60000, 40000, 20000, 10000)],
+    note: '用地边界：米单位尺寸对 ×1000 + "在 (x, y)" 中心定位',
+  },
+  {
+    id: 'S-02',
+    category: 'variant',
+    prompt: '用地边界 60000x40000 在 (0,0)。',
+    expect: [site(60000, 40000, 0, 0)],
+    note: '用地边界：图形单位直通',
+  },
+  {
+    id: 'S-03',
+    category: 'negative',
+    prompt: '用地边界 60m x 40m。',
+    expect: null,
+    note: '缺中心坐标 → fail-closed（no-anchor），不猜位置',
+  },
+  {
+    id: 'S-04',
+    category: 'variant',
+    prompt: '道路从 (0,-5000) 到 (60000,-5000) 宽 6000。',
+    expect: [road(0, -5000, 60000, -5000, 6000)],
+    note: '道路：端点对 + 路宽（水平路）',
+  },
+  {
+    id: 'S-05',
+    category: 'omission',
+    prompt: '道路从 (0,-5000) 到 (60000,-5000) 宽 6m。',
+    expect: [road(0, -5000, 60000, -5000, 6000)],
+    note: '路宽米单位 ×1000',
+  },
+  {
+    id: 'S-06',
+    category: 'variant',
+    prompt: '道路从 (0,0) 到 (3000,2000)。',
+    expect: [road(0, 0, 3000, 2000, 6000)],
+    note: '斜向道路仍直出（路宽缺省 6000）——轴对齐是门禁职责（解析/门禁分工，同 J3-04 口径）',
+  },
+  {
+    id: 'S-07',
+    category: 'variant',
+    prompt: '指北针 在 (55000,35000)。',
+    expect: [north(55000, 35000, 1500)],
+    note: '方位标：位置必需 + 直径缺省 1500',
+  },
+  {
+    id: 'S-08',
+    category: 'negative',
+    prompt: '指北针。',
+    expect: null,
+    note: '缺位置 → fail-closed（no-anchor）',
+  },
+
   // ===== J3 桶：高程图（M-J，标高符号 ▽/EL 序列/米级映射）=====
   {
     id: 'J3-01',
@@ -453,6 +525,10 @@ export const SKELETON_TEMPLATE_EXAMPLES: Array<{ label: string; prompt: string }
   {
     label: '高程图纵断面',
     prompt: '高程图：调节池 EL+4.50 → 中和反应池 EL+4.35 → 二沉池 EL+3.80。',
+  },
+  {
+    label: '场地要素',
+    prompt: '用地边界 60m x 40m 在 (20000,10000)，道路从 (0,-8000) 到 (60000,-8000) 宽 6000，指北针 在 (55000,35000)。',
   },
 ];
 

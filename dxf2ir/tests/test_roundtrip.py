@@ -134,6 +134,55 @@ def test_round_tank_and_flow_arrow_roundtrip_zero_diff(servo_ir: dict, tmp_path)
     assert sorted(map(_sig, ir3["entities"])) == sorted(map(_sig, ir2["entities"]))
 
 
+def test_site_features_roundtrip_zero_diff(servo_ir: dict, tmp_path) -> None:
+    """场地要素往返零差异（M-M 判据）：CAD_SITE / CAD_ROAD 上的矩形认回 plate、指北针三实体认回。
+
+    载体行为改动：PLATE_LAYERS 扩到场地要素两层（否则 CAD_SITE/CAD_ROAD 上的矩形会被判成
+    pocket，语义错）。CIRCLE / 3 顶点三角 / TEXT 本来就无图层限制，指北针零改动。
+    """
+    ir = copy.deepcopy(servo_ir)
+    ir["layers"].append({"name": "CAD_SITE", "color": "#A78BFA", "lineType": "DASHED", "visible": True})
+    ir["layers"].append({"name": "CAD_ROAD", "color": "#F59E0B", "lineType": "CONTINUOUS", "visible": True})
+    # CAD_DIM（指北针所在层）已在 servo_ir 夹具里
+    ir["entities"].append({
+        "id": "site_1", "kind": "plate", "layer": "CAD_SITE",
+        "x": -10000, "y": -15000, "width": 60000, "height": 40000, "cornerRadius": 0,
+        "sourceStepId": "step_1",
+    })
+    ir["entities"].append({
+        "id": "road_1", "kind": "plate", "layer": "CAD_ROAD",
+        "x": 0, "y": -11000, "width": 60000, "height": 6000, "cornerRadius": 0,
+        "sourceStepId": "step_2",
+    })
+    ir["entities"].append({
+        "id": "northcircle_1", "kind": "circle", "layer": "CAD_DIM",
+        "cx": 55000, "cy": 35000, "diameter": 1500, "role": "imported", "sourceStepId": "step_3",
+    })
+    ir["entities"].append({
+        "id": "northtri_1", "kind": "arrow", "layer": "CAD_DIM",
+        "x": 55000, "y": 35375, "size": 750, "direction": "up", "sourceStepId": "step_3",
+    })
+    ir["entities"].append({
+        "id": "northtext_1", "kind": "text", "layer": "CAD_DIM",
+        "x": 54812.5, "y": 35812.5, "height": 375, "content": "N", "sourceStepId": "step_3",
+    })
+
+    dxf = tmp_path / "site.dxf"
+    _to_dxf(ir, dxf)
+    ir2, report = extract(__import__("ezdxf").readfile(str(dxf)))
+    assert report["unrecognized"] == []
+    assert sorted(map(_sig, ir2["entities"])) == sorted(map(_sig, ir["entities"]))
+    # 场地要素层上的矩形必须认回 plate（不是 pocket）
+    site_plates = [e for e in ir2["entities"] if e["kind"] == "plate" and e["layer"] in {"CAD_SITE", "CAD_ROAD"}]
+    assert len(site_plates) == 2
+    # 幂等轮次
+    dxf2 = tmp_path / "site2.dxf"
+    _to_dxf(ir2, dxf2)
+    ir3, report2 = extract(__import__("ezdxf").readfile(str(dxf2)))
+    assert report2["unrecognized"] == []
+    assert sorted(map(_sig, ir3["entities"])) == sorted(map(_sig, ir2["entities"]))
+
+
 def test_pocket_roundtrip_zero_diff(servo_ir: dict, tmp_path) -> None:
     """含口袋腔的 IR 往返：装载→导出→再装载逐实体签名零差异（M-H/H2 判据）。"""
     import json

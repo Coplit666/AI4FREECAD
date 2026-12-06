@@ -25,7 +25,7 @@
 #   构筑物包络阈值按总图常用幅面折算（10 万图形单位 = 100m）。
 # ============================================================================
 
-# 条文 12 → 编译 12
+# 条文 13 → 编译 13
 
 rules:
   - id: ENV.LAYER.001
@@ -246,3 +246,23 @@ rules:
       name: 管线不穿第三方池体
       enabled: true
       derived: pipeClear = 任意 enabled 管线步的线段均不与任何池包络内部相交 → 1，否则 0（零长线段与非有限端点不判穿，由 ENV.PIPE.001 拦）
+
+  - id: ENV.SITE.001
+    target: PlanStep
+    description: 用地边界与道路的平面尺寸不得超过总图有效幅面包络上限（示意图幅面），避免超限绘制。
+    severity: ERROR
+    category: 边界校验
+    source: Command Center 默认门禁（人工登记，10 万图形单位 = 100m 幅面）
+    check:
+      siteBoundsOk: ">=1"
+    ui:
+      engine: RULE_SITE_BOUNDS
+      name: 场地要素尺寸上限
+      enabled: true
+      thresholdLabel: 最大允许边长
+      thresholdValue: 100000
+      thresholdUnit: mm
+      thresholdMin: 5000
+      thresholdMax: 200000
+      thresholdStep: 5000
+      derived: siteBoundsOk = 场地要素步（DRAW_SITE_BOUNDARY 的 width/height、DRAW_ROAD 的路宽与长度）均 > 0 且 ≤ 100000 → 1，否则 0；道路须轴对齐由引擎侧 RULE_ROAD_AXIS 裁决，本条不重复登记

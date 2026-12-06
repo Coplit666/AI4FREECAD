@@ -40,7 +40,7 @@ test('兜底提示词回环保域：出现的模块 id 全在当前目录内', (
   }
 });
 
-test('兜底提示词出现的 CAD_* 全在六层标准图层内，且六层都被点名', () => {
+test('兜底提示词出现的 CAD_* 全在标准图层内，且每个标准图层都被点名', () => {
   const instruction = buildSystemInstruction(INITIAL_CAD_MODULES, { hasPlate: false });
   const layers = new Set<string>(STANDARD_LAYERS);
   const mentioned = Array.from(

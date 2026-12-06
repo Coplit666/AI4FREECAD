@@ -243,6 +243,9 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
               const strokeColor = isSelected ? '#60A5FA' : color;
 
               if (entity.kind === 'plate') {
+                // M-M 场地要素观感：用地边界 = 虚线无填充（范围框，不是实体）；道路 = 浅填充
+                const isSite = entity.layer === 'CAD_SITE';
+                const isRoad = entity.layer === 'CAD_ROAD';
                 return (
                   <rect
                     key={entity.id}
@@ -252,10 +255,11 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                     height={entity.height}
                     rx={entity.cornerRadius}
                     ry={entity.cornerRadius}
-                    fill="#0F172A"
-                    fillOpacity="0.45"
+                    fill={isSite ? 'none' : '#0F172A'}
+                    fillOpacity={isSite ? '0' : isRoad ? '0.18' : '0.45'}
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 1.8 : 1.2}
+                    strokeDasharray={isSite ? '6 3' : undefined}
                     vectorEffect="non-scaling-stroke"
                     onClick={(ev) => {
                       ev.stopPropagation();
@@ -270,6 +274,8 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                 const r = entity.diameter / 2;
                 // 圆池（CAD_TANK）按池体观感渲染：与矩形池同填充、不画机械十字线（中心线由 ADD_CENTERLINES 给）
                 const isTank = entity.layer === 'CAD_TANK';
+                // M-M 方位标外圈（CAD_DIM）同样不画机械十字线——指北针的指向由三角表达
+                const isNorth = entity.layer === 'CAD_DIM';
                 return (
                   <g
                     key={entity.id}
@@ -283,13 +289,13 @@ export const CadViewport: React.FC<CadViewportProps> = ({ doc, onToggleLayer }) 
                       cx={entity.cx}
                       cy={entity.cy}
                       r={r}
-                      fill={isTank ? '#0F172A' : '#020617'}
-                      fillOpacity={isTank ? '0.45' : '0.85'}
+                      fill={isTank ? '#0F172A' : isNorth ? 'none' : '#020617'}
+                      fillOpacity={isTank ? '0.45' : isNorth ? '0' : '0.85'}
                       stroke={strokeColor}
                       strokeWidth={isSelected ? 1.6 : 1.1}
                       vectorEffect="non-scaling-stroke"
                     />
-                    {!isTank && (
+                    {!isTank && !isNorth && (
                       <>
                         <line
                           x1={entity.cx - r - 2}

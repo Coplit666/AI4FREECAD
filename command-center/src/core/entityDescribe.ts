@@ -18,10 +18,19 @@ export function describeEntity(e: CadEntity): string {
       if (e.layer === 'CAD_TANK') {
         return `构筑物池体框 ${e.width}×${e.height} 图形单位 @ 池心 (${e.x + e.width / 2}, ${e.y + e.height / 2})`;
       }
+      if (e.layer === 'CAD_SITE') {
+        return `用地边界 ${e.width}×${e.height} 图形单位 @ 中心 (${e.x + e.width / 2}, ${e.y + e.height / 2})`;
+      }
+      if (e.layer === 'CAD_ROAD') {
+        return `道路 ${e.width}×${e.height} 图形单位 @ 中心 (${e.x + e.width / 2}, ${e.y + e.height / 2})`;
+      }
       return `矩形基板 ${e.width}×${e.height} mm · 倒圆 R${e.cornerRadius} mm`;
     case 'circle': {
       if (e.layer === 'CAD_TANK') {
         return `圆池 Ø${e.diameter} 图形单位 @ (${e.cx}, ${e.cy})`;
+      }
+      if (e.layer === 'CAD_DIM') {
+        return `方位标外圈 Ø${e.diameter} 图形单位 @ (${e.cx}, ${e.cy})`;
       }
       const roleLabel =
         e.role === 'center_bore'
@@ -51,6 +60,9 @@ export function describeEntity(e: CadEntity): string {
     case 'arrow':
       if (e.layer === 'CAD_ELEV') {
         return `标高符号 ▽ @ (${e.x}, ${e.y})`;
+      }
+      if (e.layer === 'CAD_DIM') {
+        return `方位标指北三角 ${e.size} 图形单位 朝${DIR_CN[e.direction] ?? e.direction} @ (${e.x}, ${e.y})`;
       }
       return `${e.layer === 'CAD_PIPE' ? '流向箭头' : '三角箭头'} ${e.size} 图形单位 朝${DIR_CN[e.direction] ?? e.direction} @ (${e.x}, ${e.y})`;
     case 'dimension':

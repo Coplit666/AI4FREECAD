@@ -250,6 +250,33 @@ test('M-L 圆池对象级修改：改直径记 Δ；移位时名称文本跟随�
   assert.match(moveRows[0].delta, /名称文本跟随移动（内容未变）/);
 });
 
+test('M-M 场地要素进对象级配对：用地边界/道路/指北针都有对象名，改尺寸记 Δ', () => {
+  const site = createPlanStepFromModule('DRAW_SITE_BOUNDARY', 'step_0', '用地边界', {
+    width: 60000, height: 40000, offsetX: 20000, offsetY: 10000, layer: 'CAD_SITE',
+  });
+  const road = createPlanStepFromModule('DRAW_ROAD', 'step_1', '道路', {
+    x1: 0, y1: -8000, x2: 60000, y2: -8000, width: 6000, layer: 'CAD_ROAD',
+  });
+  const north = createPlanStepFromModule('ADD_NORTH_ARROW', 'step_2', '指北针', {
+    x: 55000, y: 35000, size: 1500, layer: 'CAD_DIM',
+  });
+  const steps = [site, road, north];
+  const objects = objectNamesOfPlan(steps);
+  assert.equal(objects['step_0'], '用地边界');
+  assert.equal(objects['step_1'], '道路');
+  assert.equal(objects['step_2'], '指北针');
+
+  const before = runSteps(steps);
+  const after = runSteps([{ ...site, params: { ...site.params, width: 80000 } }, road, north]);
+  const diff = diffDocuments(before, after, objects);
+  const siteRow = diff.modified.find((m) => m.object === '用地边界');
+  assert.ok(siteRow, '用地边界应配出对象级修改行');
+  assert.match(siteRow.delta, /宽 60000→80000（Δ\+20000）/);
+  assert.match(siteRow.before, /用地边界/);
+  assert.equal(diff.counts.added, 0);
+  assert.equal(diff.counts.removed, 0);
+});
+
 test('M-L 给管线加流向箭头：箭头作为新增对象出现，管线对象仍配对', () => {
   const steps = pfdSteps();
   const before = runSteps(steps);

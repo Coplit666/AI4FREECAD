@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dxf2ir"
-version = "0.4.0"
+version = "0.5.0"
 description = "Command Center DXF → 受控 IR fail-closed 装载（模板约束识别，认不出就明说）"
 requires-python = ">=3.10"
 dependencies = ["ezdxf>=1.4"]

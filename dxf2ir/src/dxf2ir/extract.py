@@ -27,8 +27,9 @@ SOURCE = "dxf2ir"
 LINE_TYPES = ("CONTINUOUS", "CENTER", "DASHED")
 INFRASTRUCTURE_LAYERS = {"0", "Defpoints"}
 # 外轮廓/构筑物层清单（模板约定）：这些层上的锐角矩形 = plate，其余层 = pocket 口袋腔
-# （CAD_TANK 为 M-I 环保工艺域的构筑物层，池体框语义与基板同为外轮廓）
-PLATE_LAYERS = {"CAD_OUTLINE", "CAD_TANK"}
+# （CAD_TANK 为 M-I 环保工艺域的构筑物层，池体框语义与基板同为外轮廓；
+#   CAD_SITE / CAD_ROAD 为 M-M 场地要素层：用地边界与道路同样是外轮廓矩形）
+PLATE_LAYERS = {"CAD_OUTLINE", "CAD_TANK", "CAD_SITE", "CAD_ROAD"}
 # 管线层清单（M-I/I1 模板约定）：这些层上的直线 = 工艺管线段 line（与 CENTER 线型→centerline 正交）
 PIPE_LAYERS = {"CAD_PIPE", "CAD_ELEV"}
 

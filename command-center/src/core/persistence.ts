@@ -13,7 +13,8 @@ export const SESSION_KEY = 'ai4cad.session.v1';
 // M-K/K5：catalog 增标注 target 参数——旧会话的冻结 catalog 会吞掉 target，5 于 2026-12-05 递增。
 // M-L：catalog 增圆池模块 DRAW_ROUND_TANK（+ 管线 arrow 参数）——旧会话冻结目录会吞掉新模块，6 递增。
 // M-M：规则集增 ENV.LAYOUT.002（管线不穿第三方池体）——旧会话的冻结规则会跳过新门禁，7 递增。
-export const SESSION_VERSION = 7;
+// M-M 场地要素：catalog 增 3 个模块 + 2 个图层 + ENV.SITE.001——旧会话冻结目录会吞掉新模块，8 递增。
+export const SESSION_VERSION = 8;
 
 export interface KVStore {
   getItem(key: string): string | null;
